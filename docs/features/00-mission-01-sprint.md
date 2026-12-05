@@ -20,7 +20,7 @@ serve a health check, and run the full offline test suite against the real local
 
 | Subtask | Scope | Depends on | Status |
 |---|---|---|---|
-| [01 — Repository, runtime, and test foundation](01-repository-and-test-foundation.md) | Scaffold `/src/page`, `/src/worker`, `/src/shared`, `/src/migrations`; Vite, Hono, Drizzle, Zod, Vitest, Workers pool; build/test commands. | None | Planned |
+| [01 — Repository, runtime, and test foundation](archive/01-repository-and-test-foundation.md) | Scaffold `/src/page`, `/src/worker`, `/src/shared`, `/src/migrations`, `/src/tests` and all project tooling under `/src`; Vite, Hono, Drizzle, Zod, Vitest, Cloudflare test plugin; build/test commands. | None | Archived |
 | [02 — Canonical D1 schema and migrations](02-canonical-d1-schema.md) | Implement PRD §9 tables, constraints, indexes, cascades, and the migration workflow. | 01 | Planned |
 | [03 — API host and conventions](03-api-host-and-conventions.md) | Hono composition, error envelope, request IDs, CORS, validation, pagination, `/health`. | 01 | Planned |
 | [04 — Entra sign-in and JWT validation](04-entra-sign-in-and-jwt.md) | MSAL SPA sign-in, two app registrations, Worker JWT validation, JIT user, `/me`, admin-consent fallback. | 01, 02, 03 | Planned |
