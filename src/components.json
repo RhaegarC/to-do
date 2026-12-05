@@ -5,7 +5,7 @@
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "src/page/src/index.css",
+    "css": "page/src/index.css",
     "baseColor": "slate",
     "cssVariables": true,
     "prefix": ""

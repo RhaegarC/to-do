@@ -2,22 +2,44 @@
 
 ## Layout
 
+The repository root holds only project-level material:
+
+```text
+docs/       PRD, sprint docs, development guide
+Figma/      Figma Make design prototype
+src/        all source, tests, and project tooling
+.gitignore
+LICENSE
+README.md
 ```
-src/page/        React + Vite application (Cloudflare Pages project)
-src/worker/      Hono Worker API (Cloudflare Worker project)
-src/shared/      Zod schemas, API types, constants used by both sides
-src/migrations/  Drizzle-generated SQL applied by Wrangler
-src/tests/unit/  Rules decided from input alone
-src/tests/model/ Drizzle schema and generated SQL
-src/tests/db/    Real local D1 through @cloudflare/vitest-plugin
-src/tests/host/  Worker booted with test bindings via SELF.fetch
-docs/PRD.md      Canonical product, data, API, security, and testing decisions
-docs/features/   Sprint roadmap, feature specs, design parity, backlog
+
+Everything needed to build, test, and run the app lives under `src/`:
+
+```text
+src/package.json        npm scripts and dependencies
+src/wrangler.toml       Worker, D1, and R2 configuration
+src/vite.config.ts      Pages build configuration
+src/vitest.*.config.ts  unit, model, database, and host tiers
+src/tsconfig*.json      TypeScript projects
+src/drizzle.config.ts   Drizzle Kit configuration
+src/components.json     shadcn/ui configuration
+src/.env.example        local configuration template
+src/page/               React + Vite application (Pages project)
+src/worker/             Hono Worker API (Worker project)
+src/shared/             Zod schemas, API types, constants
+src/migrations/         Drizzle-generated SQL applied by Wrangler
+src/tests/unit/         Rules decided from input alone
+src/tests/model/        Drizzle schema and generated SQL
+src/tests/db/           Real local D1 through @cloudflare/vitest-plugin
+src/tests/host/         Worker booted with test bindings via SELF.fetch
 ```
 
 ## Setup
 
+Run project commands from `src/`:
+
 ```text
+cd src
 npm install
 cp .env.example .env
 ```
@@ -26,6 +48,8 @@ Fill `.env` locally. Never commit `.env` or `.dev.vars`; Worker secrets belong i
 `wrangler secret put`.
 
 ## Commands
+
+Run these from `src/`:
 
 ```text
 npm run dev:page          # Vite dev server for the Pages app
@@ -37,7 +61,7 @@ npm run test:model
 npm run test:db
 npm run test:host
 npm run typecheck
-npm run db:generate       # Drizzle Kit -> src/migrations
+npm run db:generate       # Drizzle Kit -> migrations
 npm run db:migrate:local  # apply migrations to local D1
 ```
 

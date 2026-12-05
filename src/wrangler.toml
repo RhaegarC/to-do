@@ -1,5 +1,5 @@
 name = "todo"
-main = "src/worker/index.ts"
+main = "worker/index.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
@@ -10,7 +10,7 @@ enabled = true
 binding = "DB"
 database_name = "todo-dev"
 database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "src/migrations"
+migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "BUCKET"
@@ -23,7 +23,7 @@ name = "todo-prod"
 binding = "DB"
 database_name = "todo-prod"
 database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "src/migrations"
+migrations_dir = "migrations"
 
 [[env.prod.r2_buckets]]
 binding = "BUCKET"

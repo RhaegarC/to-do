@@ -6,5 +6,5 @@
     "types": ["vite/client"],
     "noEmit": true
   },
-  "include": ["src/page/src/**/*.ts", "src/page/src/**/*.tsx", "src/shared/**/*.ts"]
+  "include": ["page/src/**/*.ts", "page/src/**/*.tsx", "shared/**/*.ts"]
 }

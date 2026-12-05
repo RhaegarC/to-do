@@ -20,8 +20,9 @@ under `/src/tests`. This feature creates no product behavior.
 
 ## Scope
 
-- Create the root `package.json`, TypeScript configs, and scripts for `build:page`, `build:worker`,
-  `test`, `test:unit`, `test:model`, `test:db`, and `test:host`.
+- Create `/src/package.json`, TypeScript configs, and scripts for `build:page`, `build:worker`,
+  `test`, `test:unit`, `test:model`, `test:db`, and `test:host`. Keep all tooling and dependency
+  manifests under `/src`.
 - Create the Vite + React + TypeScript app under `/src/page` with Tailwind and the shadcn/ui setup;
   render an empty shell only.
 - Create the Hono Worker entry under `/src/worker/index.ts` with a minimal fetch handler; no routes
@@ -32,8 +33,8 @@ under `/src/tests`. This feature creates no product behavior.
 - Create `/src/tests/{unit,model,db,host}` for the four tiers; keep all test source under `/src`.
 - Add Vitest and `@cloudflare/vitest-plugin`; configure a local D1 binding for the database
   tier and a Worker `SELF.fetch` harness for the host tier.
-- Add `wrangler.toml` with the D1/R2 binding declarations and dev/prod environment names.
-- Add `.env.example` with the PRD Appendix E names; keep `.env` gitignored.
+- Add `/src/wrangler.toml` with the D1/R2 binding declarations and dev/prod environment names.
+- Add `/src/.env.example` with the PRD Appendix E names; keep `.env` gitignored.
 - Add a short development guide at `docs/development.md` describing the layout, commands, and where
   the PRD and sprint docs live; link it from the README's Docs section so the user-facing README
   stays feature-only.
@@ -41,13 +42,16 @@ under `/src/tests`. This feature creates no product behavior.
 ## Acceptance criteria
 
 - [ ] `/src/page`, `/src/worker`, `/src/shared`, `/src/migrations`, and `/src/tests` exist with the
-  intended responsibilities; no application or test source lives at the repository root.
-- [ ] `npm run build:page` and `npm run build:worker` succeed.
-- [ ] `npm test` runs the configured tiers; the scaffold is allowed to run with no behavior tests
-  (`--passWithNoTests` only until feature 02 adds the first model/database tests).
-- [ ] `npm run test:db` can reach the real local D1 binding through the Workers pool.
-- [ ] `npm run test:host` can boot the Worker with test bindings; no external service is required.
-- [ ] `.env.example` is tracked and `.env` is ignored.
+  intended responsibilities.
+- [ ] The repository root contains only `docs/`, `src/`, `Figma/`, `.gitignore`, `LICENSE`, and
+  `README.md`; all source, tests, dependency manifests, and tooling config live under `/src`.
+- [ ] `npm run build:page` and `npm run build:worker` succeed from `/src`.
+- [ ] `npm test` from `/src` runs the configured tiers; the scaffold is allowed to run with no
+  behavior tests (`--passWithNoTests` only until feature 02 adds the first model/database tests).
+- [ ] `npm run test:db` from `/src` can reach the real local D1 binding through the Workers pool.
+- [ ] `npm run test:host` from `/src` can boot the Worker with test bindings; no external service is
+  required.
+- [ ] `/src/.env.example` is tracked and `.env` is ignored.
 - [ ] Drizzle Kit output and Wrangler's migrations directory both resolve to `/src/migrations`.
 - [ ] No placeholder assertion is added merely to create a test count.
 

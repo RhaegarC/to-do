@@ -5,5 +5,5 @@
     "types": ["@cloudflare/workers-types", "node"],
     "noEmit": true
   },
-  "include": ["src/tests/**/*.ts", "src/worker/**/*.ts", "src/shared/**/*.ts"]
+  "include": ["tests/**/*.ts", "worker/**/*.ts", "shared/**/*.ts"]
 }
