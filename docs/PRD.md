@@ -555,6 +555,11 @@ required for v1.
 
 ## 8. UX specification
 
+**Design reference:** [`/Figma`](../Figma) is the Figma Make prototype used for in-scope visual
+parity. The PRD wins on scope and behavior; see the
+[design parity contract](features/00-design-parity.md) for the recorded deviations and the
+verification protocol.
+
 ### 8.1 Layout
 
 - **Desktop (≥1024 px):** three panes.
@@ -1075,8 +1080,8 @@ import tick. The Worker never stores that token.
 ├── src/
 │   ├── page/          # Vite React app (Pages project)
 │   ├── worker/        # Hono Worker entry, routes, services, db
-│   └── shared/        # Zod schemas, API types, constants (imported by both)
-├── migrations/        # Drizzle-generated SQL applied by wrangler
+│   ├── shared/        # Zod schemas, API types, constants (imported by both)
+│   └── migrations/    # Drizzle-generated SQL applied by wrangler
 ├── docs/
 │   └── PRD.md
 ├── package.json
@@ -1085,10 +1090,11 @@ import tick. The Worker never stores that token.
 └── tsconfig*.json
 ```
 
-`/src/shared` is the only addition to the requested `/src/page` + `/src/worker` split; it holds the
-contract types and validators both sides must agree on. If the split must be literal, the same
-files can live under `/src/worker/shared` and be imported by the page build, at the cost of a
-slightly awkward dependency direction.
+`/src/shared` and `/src/migrations` are the only additions to the requested `/src/page` +
+`/src/worker` split. `/src/shared` holds the contract types and validators both sides must agree on;
+`/src/migrations` holds the Drizzle-generated SQL applied by Wrangler. If the split must be literal,
+the shared files can live under `/src/worker/shared` and be imported by the page build, at the cost
+of a slightly awkward dependency direction.
 
 ### 11.3 Deployment
 
