@@ -1,0 +1,54 @@
+{
+  "name": "todo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev:page": "vite",
+    "build:page": "vite build",
+    "build:worker": "wrangler deploy --dry-run --outdir dist/worker --env=\"\"",
+    "test": "npm run test:unit && npm run test:model && npm run test:db && npm run test:host",
+    "test:unit": "vitest run --config vitest.unit.config.ts --passWithNoTests",
+    "test:model": "vitest run --config vitest.model.config.ts --passWithNoTests",
+    "test:db": "vitest run --config vitest.db.config.ts --passWithNoTests",
+    "test:host": "vitest run --config vitest.host.config.ts --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.page.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.tools.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply todo-dev --local",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
+    "lucide-react": "^1.87.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "drizzle-kit": "^0.31.11",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.0"
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.1": true,
+    "esbuild@0.28.2": true,
+    "workerd@1.20260815.1": true,
+    "workerd@1.20261201.1": true
+  }
+}

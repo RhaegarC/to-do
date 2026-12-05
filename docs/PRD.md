@@ -1267,7 +1267,7 @@ below.
 |---|---|---|---|
 | **Unit** | Permission matrix, Zod validation, sort-key validation, recurrence/DST math, RRULE mapping, import field mapping, JWT claim rules | Vitest | Always, offline |
 | **Model** | Drizzle schema, generated SQL shapes, constraints/indexes, cascade definitions | Vitest + Drizzle introspection | Always, offline, no connection |
-| **Database** | Migrations apply; FK cascades; unique/partial-unique constraints; hard delete; My Day uniqueness; import map/tombstone behaviour; search scoping; row round-trip | Vitest + `@cloudflare/vitest-pool-workers` with a real local D1 | Always, offline |
+| **Database** | Migrations apply; FK cascades; unique/partial-unique constraints; hard delete; My Day uniqueness; import map/tombstone behaviour; search scoping; row round-trip | Vitest + `@cloudflare/vitest-plugin` with a real local D1 | Always, offline |
 | **Host** | Worker boots with bindings; missing configuration fails; every route registers; anonymous 401; CORS preflight; `/me` | Workers pool / `SELF.fetch` | Always, no external DB |
 | **External service** | Graph adapter mapping and Resend adapter contract | Recorded Graph fixtures for mapping; live checks against a dev MSA/work account and a Resend test address | **Verification-only**, not CI |
 | **Frontend** | Core flows: sign-in, import, CRUD, sharing, offline replay, conflict review, PWA install | Manual end-to-end checklist | Per release |

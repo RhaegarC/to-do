@@ -29,12 +29,13 @@ This feature creates no product behavior.
 - Create `/src/shared` for Zod schemas, API types, and constants imported by both sides.
 - Create `/src/migrations` and configure Drizzle Kit to emit SQL there; configure Wrangler's D1
   migrations directory to the same path.
-- Add Vitest and `@cloudflare/vitest-pool-workers`; configure a local D1 binding for the database
+- Add Vitest and `@cloudflare/vitest-plugin`; configure a local D1 binding for the database
   tier and a Worker `SELF.fetch` harness for the host tier.
 - Add `wrangler.toml` with the D1/R2 binding declarations and dev/prod environment names.
 - Add `.env.example` with the PRD Appendix E names; keep `.env` gitignored.
-- Add a short root `README` section describing the layout, commands, and where the PRD and sprint
-  docs live.
+- Add a short development guide at `docs/development.md` describing the layout, commands, and where
+  the PRD and sprint docs live; link it from the README's Docs section so the user-facing README
+  stays feature-only.
 
 ## Acceptance criteria
 
