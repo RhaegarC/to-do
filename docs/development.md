@@ -1,0 +1,75 @@
+# Development setup
+
+## Layout
+
+The repository root holds only project-level material:
+
+```text
+docs/       PRD, sprint docs, development guide
+Figma/      Figma Make design prototype
+src/        all source, tests, and project tooling
+.gitignore
+LICENSE
+README.md
+```
+
+Everything needed to build, test, and run the app lives under `src/`:
+
+```text
+src/package.json        npm scripts and dependencies
+src/wrangler.toml       Worker, D1, and R2 configuration
+src/vite.config.ts      Pages build configuration
+src/vitest.*.config.ts  unit, model, database, and host tiers
+src/tsconfig*.json      TypeScript projects
+src/drizzle.config.ts   Drizzle Kit configuration
+src/components.json     shadcn/ui configuration
+src/.env.example        local configuration template
+src/page/               React + Vite application (Pages project)
+src/worker/             Hono Worker API (Worker project)
+src/shared/             Zod schemas, API types, constants
+src/migrations/         Drizzle-generated SQL applied by Wrangler
+src/tests/unit/         Rules decided from input alone
+src/tests/model/        Drizzle schema and generated SQL
+src/tests/db/           Real local D1 through @cloudflare/vitest-plugin
+src/tests/host/         Worker booted with test bindings via SELF.fetch
+```
+
+## Setup
+
+Run project commands from `src/`:
+
+```text
+cd src
+npm install
+cp .env.example .env
+```
+
+Fill `.env` locally. Never commit `.env` or `.dev.vars`; Worker secrets belong in
+`wrangler secret put`.
+
+## Commands
+
+Run these from `src/`:
+
+```text
+npm run dev:page          # Vite dev server for the Pages app
+npm run build:page        # Production build of the Pages app
+npm run build:worker      # Wrangler dry-run bundle of the Worker
+npm test                  # unit + model + database + host tiers
+npm run test:unit
+npm run test:model
+npm run test:db
+npm run test:host
+npm run typecheck
+npm run db:generate       # Drizzle Kit -> migrations
+npm run db:migrate:local  # apply migrations to local D1
+```
+
+D1 is embedded in `workerd`; there is no container to start. The database tier always runs against
+the real local D1 through the Workers pool and is never skipped.
+
+## Before deploying
+
+Replace the placeholder D1 database IDs and R2 bucket names in `wrangler.toml` with the real
+`dev` and `prod` resources. Apply migrations through the guarded deployment step described in the
+PRD; do not let a preview build apply them.

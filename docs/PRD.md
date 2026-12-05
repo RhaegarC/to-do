@@ -1077,33 +1077,46 @@ import tick. The Worker never stores that token.
 
 ```
 /
+├── docs/
+├── Figma/
 ├── src/
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── wrangler.toml
+│   ├── vite.config.ts
+│   ├── vitest.*.config.ts
+│   ├── tsconfig*.json
+│   ├── drizzle.config.ts
+│   ├── components.json
+│   ├── .env.example
 │   ├── page/          # Vite React app (Pages project)
 │   ├── worker/        # Hono Worker entry, routes, services, db
 │   ├── shared/        # Zod schemas, API types, constants (imported by both)
-│   └── migrations/    # Drizzle-generated SQL applied by wrangler
-├── docs/
-│   └── PRD.md
-├── package.json
-├── vite.config.ts
-├── wrangler.toml
-└── tsconfig*.json
+│   ├── migrations/    # Drizzle-generated SQL applied by wrangler
+│   └── tests/         # unit, model, database, and host test tiers
+├── .gitignore
+├── LICENSE
+└── README.md
 ```
 
-`/src/shared` and `/src/migrations` are the only additions to the requested `/src/page` +
-`/src/worker` split. `/src/shared` holds the contract types and validators both sides must agree on;
-`/src/migrations` holds the Drizzle-generated SQL applied by Wrangler. If the split must be literal,
-the shared files can live under `/src/worker/shared` and be imported by the page build, at the cost
-of a slightly awkward dependency direction.
+The repository root holds only `docs/`, `Figma/`, `src/`, `.gitignore`, `LICENSE`, and `README.md`.
+All source, tests, dependency manifests, and build/test tooling live under `/src`; run npm commands
+from there. `/src/shared`, `/src/migrations`, and `/src/tests` are the additions to the requested
+`/src/page` + `/src/worker` split. `/src/shared` holds the contract types and validators both sides
+must agree on; `/src/migrations` holds the Drizzle-generated SQL applied by Wrangler; `/src/tests`
+holds the four test tiers. If the split must be literal, the shared files can live under
+`/src/worker/shared` and be imported by the page build, at the cost of a slightly awkward dependency
+direction.
 
 ### 11.3 Deployment
 
-- **Two Cloudflare projects**, both using Workers Builds from the same repository:
-  - Pages project: build `/src/page`, output `dist`, environment variables for
-    `VITE_ENTRA_SPA_CLIENT_ID`, `VITE_ENTRA_API_CLIENT_ID`, `VITE_API_BASE_URL`.
-  - Worker project: entry `/src/worker/index.ts`, D1 and R2 bindings, vars for
-    `ENTRA_API_CLIENT_ID`, `ENTRA_API_AUDIENCE`, `ALLOWED_ORIGINS`, `KILL_SWITCH`, and
-    `RESEND_FROM_EMAIL`; secrets `EXPORT_SIGNING_SECRET` and `RESEND_API_KEY`.
+- **Two Cloudflare projects**, both using Workers Builds with `/src` as the project root:
+  - Pages project: build command `npm run build:page`, output `/src/dist/page`, environment variables
+    for `VITE_ENTRA_SPA_CLIENT_ID`, `VITE_ENTRA_API_CLIENT_ID`, `VITE_API_BASE_URL`.
+  - Worker project: build command `npm run build:worker`, entry `/src/worker/index.ts`, config
+    `/src/wrangler.toml`, D1 and R2 bindings, vars for `ENTRA_API_CLIENT_ID`,
+    `ENTRA_API_AUDIENCE`, `ALLOWED_ORIGINS`, `KILL_SWITCH`, and `RESEND_FROM_EMAIL`; secrets
+    `EXPORT_SIGNING_SECRET` and `RESEND_API_KEY`.
 - **Environments:** `dev` and `prod`, each with its own D1 database and R2 bucket. Preview builds
   point at the dev Worker; the production Worker never allows preview origins. The dev Worker
   allowlist is the dev Pages origin, localhost, and the dev Pages project's preview-subdomain
@@ -1267,7 +1280,7 @@ below.
 |---|---|---|---|
 | **Unit** | Permission matrix, Zod validation, sort-key validation, recurrence/DST math, RRULE mapping, import field mapping, JWT claim rules | Vitest | Always, offline |
 | **Model** | Drizzle schema, generated SQL shapes, constraints/indexes, cascade definitions | Vitest + Drizzle introspection | Always, offline, no connection |
-| **Database** | Migrations apply; FK cascades; unique/partial-unique constraints; hard delete; My Day uniqueness; import map/tombstone behaviour; search scoping; row round-trip | Vitest + `@cloudflare/vitest-pool-workers` with a real local D1 | Always, offline |
+| **Database** | Migrations apply; FK cascades; unique/partial-unique constraints; hard delete; My Day uniqueness; import map/tombstone behaviour; search scoping; row round-trip | Vitest + `@cloudflare/vitest-plugin` with a real local D1 | Always, offline |
 | **Host** | Worker boots with bindings; missing configuration fails; every route registers; anonymous 401; CORS preflight; `/me` | Workers pool / `SELF.fetch` | Always, no external DB |
 | **External service** | Graph adapter mapping and Resend adapter contract | Recorded Graph fixtures for mapping; live checks against a dev MSA/work account and a Resend test address | **Verification-only**, not CI |
 | **Frontend** | Core flows: sign-in, import, CRUD, sharing, offline replay, conflict review, PWA install | Manual end-to-end checklist | Per release |

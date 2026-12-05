@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    font-family: "Segoe UI", "Segoe UI Web (West European)", system-ui, -apple-system,
+      BlinkMacSystemFont, sans-serif;
+    color-scheme: light dark;
+  }
+
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+  }
+}
