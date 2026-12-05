@@ -7,10 +7,10 @@ src/page/        React + Vite application (Cloudflare Pages project)
 src/worker/      Hono Worker API (Cloudflare Worker project)
 src/shared/      Zod schemas, API types, constants used by both sides
 src/migrations/  Drizzle-generated SQL applied by Wrangler
-tests/unit/      Rules decided from input alone
-tests/model/     Drizzle schema and generated SQL
-tests/db/        Real local D1 through @cloudflare/vitest-plugin
-tests/host/      Worker booted with test bindings via SELF.fetch
+src/tests/unit/  Rules decided from input alone
+src/tests/model/ Drizzle schema and generated SQL
+src/tests/db/    Real local D1 through @cloudflare/vitest-plugin
+src/tests/host/  Worker booted with test bindings via SELF.fetch
 docs/PRD.md      Canonical product, data, API, security, and testing decisions
 docs/features/   Sprint roadmap, feature specs, design parity, backlog
 ```

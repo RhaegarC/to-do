@@ -1081,7 +1081,8 @@ import tick. The Worker never stores that token.
 │   ├── page/          # Vite React app (Pages project)
 │   ├── worker/        # Hono Worker entry, routes, services, db
 │   ├── shared/        # Zod schemas, API types, constants (imported by both)
-│   └── migrations/    # Drizzle-generated SQL applied by wrangler
+│   ├── migrations/    # Drizzle-generated SQL applied by wrangler
+│   └── tests/         # unit, model, database, and host test tiers
 ├── docs/
 │   └── PRD.md
 ├── package.json
@@ -1090,11 +1091,12 @@ import tick. The Worker never stores that token.
 └── tsconfig*.json
 ```
 
-`/src/shared` and `/src/migrations` are the only additions to the requested `/src/page` +
-`/src/worker` split. `/src/shared` holds the contract types and validators both sides must agree on;
-`/src/migrations` holds the Drizzle-generated SQL applied by Wrangler. If the split must be literal,
-the shared files can live under `/src/worker/shared` and be imported by the page build, at the cost
-of a slightly awkward dependency direction.
+`/src/shared`, `/src/migrations`, and `/src/tests` are the only additions to the requested
+`/src/page` + `/src/worker` split. `/src/shared` holds the contract types and validators both sides
+must agree on; `/src/migrations` holds the Drizzle-generated SQL applied by Wrangler; `/src/tests`
+holds the four test tiers. If the split must be literal, the shared files can live under
+`/src/worker/shared` and be imported by the page build, at the cost of a slightly awkward dependency
+direction.
 
 ### 11.3 Deployment
 
