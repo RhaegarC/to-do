@@ -63,6 +63,7 @@ npm run test:host
 npm run typecheck
 npm run db:generate       # Drizzle Kit -> migrations
 npm run db:migrate:local  # apply migrations to local D1
+npm run db:migrate:dev    # apply migrations to the remote dev D1
 ```
 
 D1 is embedded in `workerd`; there is no container to start. The database tier always runs against
