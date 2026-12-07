@@ -7,6 +7,10 @@
     "dev:page": "vite",
     "build:page": "vite build",
     "build:worker": "wrangler deploy --dry-run --outdir dist/worker --env=\"\"",
+    "ci:page": "npm test && npm run build:page",
+    "ci:worker": "npm test && npm run build:worker",
+    "deploy:worker:dev": "wrangler deploy --env=\"\"",
+    "deploy:worker:prod": "wrangler deploy --env prod",
     "test": "npm run test:unit && npm run test:model && npm run test:db && npm run test:host",
     "test:unit": "vitest run --config vitest.unit.config.ts --passWithNoTests",
     "test:model": "vitest run --config vitest.model.config.ts --passWithNoTests",
@@ -16,6 +20,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply todo-dev --local",
     "db:migrate:dev": "wrangler d1 migrations apply todo-dev --remote --env=\"\"",
+    "db:migrate:prod": "wrangler d1 migrations apply todo-prod --remote --env prod",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {

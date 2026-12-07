@@ -8,6 +8,7 @@ import { authMiddleware } from "./auth/middleware";
 import type { TokenVerifier } from "./auth/types";
 import { ensureUser } from "./auth/users";
 import { jsonBodyLimitMiddleware } from "./http/body-limit";
+import { isOriginAllowed } from "./http/cors";
 import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { requestIdMiddleware } from "./http/request-id";
 
@@ -44,7 +45,7 @@ export function createApp(options: AppOptions = {}) {
           return undefined;
         }
 
-        return allowedOrigins(c.env as Env).includes(origin) ? origin : null;
+        return isOriginAllowed(origin, allowedOrigins(c.env as Env)) ? origin : null;
       },
       allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: ALLOWED_HEADERS,

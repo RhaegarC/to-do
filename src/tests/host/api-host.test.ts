@@ -105,6 +105,21 @@ describe("API host conventions", () => {
     expect(denied.headers.get("Access-Control-Allow-Origin")).toBeNull();
   });
 
+  it("allows a dev Pages preview origin by pattern", async () => {
+    const response = await SELF.fetch("https://example.com/health", {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://preview.todo-dev.pages.dev",
+        "Access-Control-Request-Method": "GET",
+      },
+    });
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
+      "https://preview.todo-dev.pages.dev",
+    );
+  });
+
   it("does not expose a stack trace for an unsupported method", async () => {
     const response = await SELF.fetch("https://example.com/health", { method: "DELETE" });
     const text = await response.text();
