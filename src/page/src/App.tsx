@@ -33,6 +33,32 @@ function Shell({ children }: { children: ReactNode }) {
   );
 }
 
+function formatAuthError(error: unknown, fallback: string): string {
+  if (error && typeof error === "object") {
+    const candidate = error as {
+      errorCode?: string;
+      subError?: string;
+      message?: string;
+    };
+    const code = candidate.errorCode ?? candidate.subError;
+    const detail = candidate.message?.trim();
+
+    if (code && detail) {
+      return `${fallback} (${code}: ${detail})`;
+    }
+
+    if (code) {
+      return `${fallback} (${code})`;
+    }
+
+    if (detail) {
+      return `${fallback} (${detail})`;
+    }
+  }
+
+  return fallback;
+}
+
 export default function App() {
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -49,9 +75,15 @@ export default function App() {
           setLoading(false);
         }
       })
-      .catch(() => {
+      .catch((authError) => {
+        if (import.meta.env.DEV) {
+          console.error("Microsoft sign-in failed", authError);
+        }
+
         if (active) {
-          setError("Sign-in could not be completed. Please try again.");
+          setError(
+            formatAuthError(authError, "Sign-in could not be completed. Please try again."),
+          );
           setLoading(false);
         }
       });
@@ -133,7 +165,15 @@ export default function App() {
           <button
             className="mt-6 min-h-11 w-full rounded-sm bg-[#2564cf] px-4 text-sm font-semibold text-white hover:bg-[#1d4f9f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2564cf]"
             onClick={() => {
-              signIn().catch(() => setError("Microsoft sign-in could not be started."));
+              signIn().catch((authError) => {
+                if (import.meta.env.DEV) {
+                  console.error("Microsoft sign-in failed to start", authError);
+                }
+
+                setError(
+                  formatAuthError(authError, "Microsoft sign-in could not be started."),
+                );
+              });
             }}
           >
             Continue with Microsoft

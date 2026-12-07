@@ -19,14 +19,24 @@ export const msalInstance = clientId
     })
   : null;
 
-export async function initializeAuth(): Promise<AccountInfo | null> {
-  if (!msalInstance) {
-    return null;
-  }
+// MSAL Browser v3+ requires initialize() before handleRedirectPromise or any
+// interactive/silent token call. Keep one promise so StrictMode cannot run it twice.
+const initialization = msalInstance ? msalInstance.initialize() : Promise.resolve();
+let authInitialization: Promise<AccountInfo | null> | null = null;
 
-  const result = await msalInstance.handleRedirectPromise();
+export function initializeAuth(): Promise<AccountInfo | null> {
+  authInitialization ??= (async () => {
+    if (!msalInstance) {
+      return null;
+    }
 
-  return result?.account ?? msalInstance.getAllAccounts()[0] ?? null;
+    await initialization;
+    const result = await msalInstance.handleRedirectPromise();
+
+    return result?.account ?? msalInstance.getAllAccounts()[0] ?? null;
+  })();
+
+  return authInitialization;
 }
 
 export async function signIn(): Promise<void> {
@@ -34,6 +44,7 @@ export async function signIn(): Promise<void> {
     throw new Error("Microsoft sign-in is not configured.");
   }
 
+  await initialization;
   await msalInstance.loginRedirect({ scopes: [apiScope] });
 }
 
@@ -42,6 +53,7 @@ export async function getApiToken(account: AccountInfo): Promise<string> {
     throw new Error("Microsoft sign-in is not configured.");
   }
 
+  await initialization;
   const result = await msalInstance.acquireTokenSilent({
     account,
     scopes: [apiScope],
@@ -55,6 +67,7 @@ export async function signOut(account: AccountInfo): Promise<void> {
     return;
   }
 
+  await initialization;
   await msalInstance.logoutRedirect({ account });
 }
 
