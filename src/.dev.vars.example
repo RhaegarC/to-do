@@ -1,4 +1,4 @@
 # Local-only shortcut: use the same combined registration ID as the SPA.
+# ENTRA_API_AUDIENCE is optional; it defaults to api://<ENTRA_API_CLIENT_ID>.
 ENTRA_API_CLIENT_ID=
-ENTRA_API_AUDIENCE=
 ALLOWED_ORIGINS=http://localhost:5173

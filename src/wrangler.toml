@@ -8,8 +8,8 @@ enabled = true
 
 # Dev (top-level) non-secret configuration. Set real values in the Workers Builds dashboard.
 [vars]
+# ENTRA_API_AUDIENCE is optional; it defaults to api://<ENTRA_API_CLIENT_ID>.
 ENTRA_API_CLIENT_ID = ""
-ENTRA_API_AUDIENCE = ""
 ALLOWED_ORIGINS = "http://localhost:5173,https://dev-app.example.com,https://*.todo-dev.pages.dev"
 
 [[d1_databases]]
@@ -26,8 +26,8 @@ bucket_name = "todo-attachments-dev"
 name = "todo-prod"
 
 [env.prod.vars]
+# Set ENTRA_API_AUDIENCE only for a custom Application ID URI.
 ENTRA_API_CLIENT_ID = ""
-ENTRA_API_AUDIENCE = ""
 ALLOWED_ORIGINS = "https://app.example.com,http://localhost:5173"
 RESEND_FROM_EMAIL = ""
 KILL_SWITCH = "false"
