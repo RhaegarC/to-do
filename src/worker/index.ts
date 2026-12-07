@@ -1,6 +1,3 @@
-import { Hono } from "hono";
-import { API_PREFIX } from "../shared/constants";
+import { createApp } from "./app";
 
-const app = new Hono().basePath(API_PREFIX);
-
-export default app;
+export default createApp();
