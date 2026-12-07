@@ -158,4 +158,5 @@ vite.config.ts.timestamp-*
 
 # Cloudflare local state and secrets
 .dev.vars*
+!.dev.vars.example
 .wrangler/

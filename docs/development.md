@@ -44,8 +44,10 @@ npm install
 cp .env.example .env
 ```
 
-Fill `.env` locally. Never commit `.env` or `.dev.vars`; Worker secrets belong in
-`wrangler secret put`.
+Fill `.env` locally. Worker values go in `.dev.vars` (copy `.dev.vars.example`). Never commit
+`.env` or `.dev.vars`; Worker secrets belong in `wrangler secret put`. See
+[Microsoft Entra ID setup](entra-setup.md) for the two app registrations, scopes, redirect URIs, and
+the values each file needs.
 
 ## Commands
 

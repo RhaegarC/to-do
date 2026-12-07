@@ -3,6 +3,10 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { API_PREFIX } from "../shared/constants";
 import type { Env } from "./types";
+import { verifyWithEnv } from "./auth/entra";
+import { authMiddleware } from "./auth/middleware";
+import type { TokenVerifier } from "./auth/types";
+import { ensureUser } from "./auth/users";
 import { jsonBodyLimitMiddleware } from "./http/body-limit";
 import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { requestIdMiddleware } from "./http/request-id";
@@ -23,7 +27,11 @@ function allowedOrigins(env: Env): string[] {
     .filter(Boolean);
 }
 
-export function createApp() {
+export type AppOptions = {
+  verifyToken?: TokenVerifier;
+};
+
+export function createApp(options: AppOptions = {}) {
   const app = new Hono<AppEnv>();
 
   app.use("*", requestIdMiddleware);
@@ -48,6 +56,21 @@ export function createApp() {
   app.get("/health", (c) => c.json({ status: "ok" }));
 
   const api = new Hono<AppEnv>();
+
+  api.use("*", authMiddleware(options.verifyToken ?? verifyWithEnv));
+
+  api.get("/me", async (c) => {
+    const claims = c.get("claims");
+
+    if (!claims) {
+      return errorResponse(c, 401, "unauthorized", "Authentication required");
+    }
+
+    const result = await ensureUser(c.env.DB, claims);
+
+    return c.json({ ...result, pendingInviteCount: 0 });
+  });
+
   api.notFound((c) => errorResponse(c, 404, "not_found", "Not found"));
   app.route(API_PREFIX, api);
 
