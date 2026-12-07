@@ -46,9 +46,8 @@ cp .env.example .env
 
 Fill `.env` locally. Worker values go in `.dev.vars` (copy `.dev.vars.example`). Never commit
 `.env` or `.dev.vars`; Worker secrets belong in `wrangler secret put`. See
-[Microsoft Entra ID setup](entra-setup.md) for the two app registrations, scopes, redirect URIs, and
-the values each file needs. For local-only work, Option B in that guide documents a single combined
-registration; production keeps the two-registration model.
+[Microsoft Entra ID setup](entra-setup.md) for the single app registration, scopes, redirect URIs,
+and the values each file needs.
 
 ## Commands
 

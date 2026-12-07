@@ -3,7 +3,6 @@ export interface Env {
   BUCKET: R2Bucket;
 
   ENTRA_API_CLIENT_ID?: string;
-  ENTRA_API_AUDIENCE?: string;
   ALLOWED_ORIGINS?: string;
   RESEND_FROM_EMAIL?: string;
   KILL_SWITCH?: string;

@@ -2,7 +2,6 @@
 
 interface ImportMetaEnv {
   readonly VITE_ENTRA_SPA_CLIENT_ID?: string;
-  readonly VITE_ENTRA_API_CLIENT_ID?: string;
   readonly VITE_API_BASE_URL?: string;
 }
 

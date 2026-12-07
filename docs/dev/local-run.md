@@ -64,24 +64,15 @@ This affects only local data; it never touches a deployed R2 bucket.
 Create `src/.env` from `src/.env.example`. Vite is configured to load environment files from
 `src/`, beside `package.json`.
 
-For a local single registration:
+For the single app registration:
 
 ```text
 VITE_ENTRA_SPA_CLIENT_ID=<client-id>
 VITE_API_BASE_URL=http://localhost:8787
 ```
 
-For separate SPA and API registrations, also set:
-
-```text
-VITE_ENTRA_API_CLIENT_ID=<api-client-id>
-```
-
-`VITE_ENTRA_API_CLIENT_ID` may be omitted when both roles use the same registration; the SPA falls
-back to the SPA client ID.
-
 `src/.env` is for the browser and only `VITE_*` values are exposed. Do not put Worker secrets in it.
-The file is gitignored. The SPA registration must redirect to `http://localhost:5173`; see
+The file is gitignored. The app registration must redirect to `http://localhost:5173`; see
 [Entra setup](entra-setup.md).
 
 ### Start up command
@@ -103,15 +94,15 @@ Open `http://localhost:5173`. If Vite chooses a different port, update `ALLOWED_
 Create `src/.dev.vars` from `src/.dev.vars.example`. Wrangler loads it for local Worker runs, and it
 is gitignored.
 
-For a local single registration:
+For the single app registration:
 
 ```text
 ENTRA_API_CLIENT_ID=<client-id>
 ALLOWED_ORIGINS=http://localhost:5173
 ```
 
-Use the same client ID as the SPA. `ENTRA_API_AUDIENCE` is optional and defaults to
-`api://<ENTRA_API_CLIENT_ID>`; set it only when the API uses a custom Application ID URI.
+Use the same client ID as the SPA. The Worker derives the expected audience `api://<client-id>`;
+there is no separate API client ID or audience setting.
 
 The D1 and R2 bindings come from `src/wrangler.toml`. The placeholder resource IDs are sufficient for
 local emulation, but D1 must be migrated first (see [Migration](#migration)).

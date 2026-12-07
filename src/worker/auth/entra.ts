@@ -76,16 +76,10 @@ export async function verifyEntraToken(
   };
 }
 
-export function getEntraAudience(
-  env: Pick<Env, "ENTRA_API_CLIENT_ID" | "ENTRA_API_AUDIENCE">,
-): string[] {
+export function getEntraAudience(env: Pick<Env, "ENTRA_API_CLIENT_ID">): string[] {
   const clientId = env.ENTRA_API_CLIENT_ID;
-  const audience =
-    env.ENTRA_API_AUDIENCE ?? (clientId ? `api://${clientId}` : undefined);
 
-  return Array.from(
-    new Set([clientId, audience].filter((value): value is string => Boolean(value))),
-  );
+  return clientId ? [clientId, `api://${clientId}`] : [];
 }
 
 export const verifyWithEnv: TokenVerifier = async (token, env: Env) => {
