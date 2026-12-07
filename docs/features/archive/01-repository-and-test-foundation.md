@@ -35,7 +35,7 @@ under `/src/tests`. This feature creates no product behavior.
   tier and a Worker `SELF.fetch` harness for the host tier.
 - Add `/src/wrangler.toml` with the D1/R2 binding declarations and dev/prod environment names.
 - Add `/src/.env.example` with the PRD Appendix E names; keep `.env` gitignored.
-- Add a short development guide at `docs/development.md` describing the layout, commands, and where
+- Add a short development guide at `docs/dev/development.md` describing the layout, commands, and where
   the PRD and sprint docs live; link it from the README's Docs section so the user-facing README
   stays feature-only.
 

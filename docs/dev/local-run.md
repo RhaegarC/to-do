@@ -7,7 +7,7 @@ cd src
 npm install
 ```
 
-Local sign-in uses Microsoft Entra ID. See [Microsoft Entra ID setup](../entra-setup.md); for local
+Local sign-in uses Microsoft Entra ID. See [Microsoft Entra ID setup](entra-setup.md); for local
 development, Option B describes the single-registration shortcut. You will run the Worker and the
 Pages app in two terminals.
 
@@ -82,7 +82,7 @@ back to the SPA client ID.
 
 `src/.env` is for the browser and only `VITE_*` values are exposed. Do not put Worker secrets in it.
 The file is gitignored. The SPA registration must redirect to `http://localhost:5173`; see
-[Entra setup](../entra-setup.md).
+[Entra setup](entra-setup.md).
 
 ### Start up command
 
