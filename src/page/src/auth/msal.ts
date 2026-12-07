@@ -1,7 +1,8 @@
 import { PublicClientApplication, type AccountInfo } from "@azure/msal-browser";
 
 const spaClientId = import.meta.env.VITE_ENTRA_SPA_CLIENT_ID;
-const apiClientId = import.meta.env.VITE_ENTRA_API_CLIENT_ID;
+const configuredApiClientId = import.meta.env.VITE_ENTRA_API_CLIENT_ID;
+const apiClientId = configuredApiClientId ?? spaClientId;
 
 export const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
 export const apiScope = apiClientId ? `api://${apiClientId}/access_as_user` : "";

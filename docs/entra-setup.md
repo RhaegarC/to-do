@@ -37,7 +37,8 @@ Create a second app registration for the Worker API:
 - **Client secret:** none for v1.
 
 Record its **Application (client) ID** as `VITE_ENTRA_API_CLIENT_ID` for the SPA and
-`ENTRA_API_CLIENT_ID` for the Worker. Set `ENTRA_API_AUDIENCE` to `api://<api-client-id>`.
+`ENTRA_API_CLIENT_ID` for the Worker. The Worker derives `api://<api-client-id>` when
+`ENTRA_API_AUDIENCE` is omitted; set it only for a custom Application ID URI.
 
 ## Option B — single registration for local development
 
@@ -64,18 +65,19 @@ Use the same client ID in both SPA and Worker settings:
 ```text
 # src/.env
 VITE_ENTRA_SPA_CLIENT_ID=<client-id>
-VITE_ENTRA_API_CLIENT_ID=<client-id>
 VITE_API_BASE_URL=http://localhost:8787
 
 # src/.dev.vars
 ENTRA_API_CLIENT_ID=<client-id>
-ENTRA_API_AUDIENCE=api://<client-id>
 ALLOWED_ORIGINS=http://localhost:5173
 ```
 
-The current SPA builds its scope as `api://<api-client-id>/access_as_user`, so keep the default
-Application ID URI. A custom Application ID URI would need a small configuration change in
-`src/page/src/auth/msal.ts`.
+`VITE_ENTRA_API_CLIENT_ID` may be omitted for a single registration; the SPA falls back to the SPA
+client ID. Set it only when the API registration differs. The Worker derives `api://<client-id>`
+when `ENTRA_API_AUDIENCE` is omitted. The current SPA builds
+its scope as `api://<api-client-id>/access_as_user`, so keep the default Application ID URI. A
+custom Application ID URI would need a small configuration change in
+`src/page/src/auth/msal.ts`; set `ENTRA_API_AUDIENCE` explicitly if you do that.
 
 ## 3. Redirect and consent
 
@@ -98,13 +100,13 @@ Worker values go in `src/.dev.vars` (gitignored; copy `.dev.vars.example`):
 
 ```text
 ENTRA_API_CLIENT_ID=<api-client-id>
-ENTRA_API_AUDIENCE=api://<api-client-id>
 ALLOWED_ORIGINS=http://localhost:5173
 ```
 
-For the local single-registration shortcut, use the same `<client-id>` for
-`VITE_ENTRA_SPA_CLIENT_ID`, `VITE_ENTRA_API_CLIENT_ID`, and `ENTRA_API_CLIENT_ID`; set
-`ENTRA_API_AUDIENCE=api://<client-id>`.
+The Worker derives `api://<api-client-id>`; set `ENTRA_API_AUDIENCE` only for a custom Application
+ID URI. For the local single-registration shortcut, use the same `<client-id>` for
+`VITE_ENTRA_SPA_CLIENT_ID` and `ENTRA_API_CLIENT_ID`; `VITE_ENTRA_API_CLIENT_ID` may be omitted
+because the SPA falls back to the SPA client ID.
 
 Never commit real `.env` or `.dev.vars` values. The Worker validates the bearer token against the
 common JWKS, binds the issuer to the token's `tid`, checks the API audience, requires the

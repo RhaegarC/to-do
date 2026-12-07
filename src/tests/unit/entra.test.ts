@@ -1,6 +1,6 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
-import { verifyEntraToken, verifyWithEnv } from "../../worker/auth/entra";
+import { getEntraAudience, verifyEntraToken, verifyWithEnv } from "../../worker/auth/entra";
 import type { Env } from "../../worker/types";
 
 const apiClientId = "api-client-id";
@@ -107,6 +107,20 @@ describe("Entra token validation", () => {
 
   it("rejects a malformed token", async () => {
     await expect(verify("not-a-token")).rejects.toThrow();
+  });
+
+  it("derives the default audience from the API client ID", () => {
+    expect(getEntraAudience({ ENTRA_API_CLIENT_ID: "client-id" })).toEqual([
+      "client-id",
+      "api://client-id",
+    ]);
+    expect(
+      getEntraAudience({
+        ENTRA_API_CLIENT_ID: "client-id",
+        ENTRA_API_AUDIENCE: "api://custom",
+      }),
+    ).toEqual(["client-id", "api://custom"]);
+    expect(getEntraAudience({})).toEqual([]);
   });
 
   it("fails fast when the Worker audience is not configured", async () => {
