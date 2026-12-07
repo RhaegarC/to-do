@@ -19,9 +19,9 @@ callers everywhere except `/health` and the invite preview (the latter arrives i
 
 ## Scope
 
-- Document and configure two Entra registrations: a public SPA client (no secret; SPA redirect URIs
-  for production and localhost) and an API exposing `api://<api-client-id>/access_as_user`, with the
-  SPA pre-authorized; both multi-tenant and personal-account enabled.
+- Document and configure one Entra app registration that acts as both the SPA client (no secret;
+  SPA redirect URIs for production and localhost) and the API resource exposing
+  `api://<client-id>/access_as_user`, multi-tenant and personal-account enabled.
 - Configure MSAL.js in the SPA with authorization code + PKCE through the `common` authority;
   acquire the API token; request the Graph `Tasks.Read` token only when the import feature needs it.
 - Implement Worker JWT validation with `jose`: signature via the common JWKS (bounded cache),

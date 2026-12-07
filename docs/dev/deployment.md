@@ -34,8 +34,7 @@ Set these environment variables per Pages environment:
 
 | Variable | Purpose |
 |---|---|
-| `VITE_ENTRA_SPA_CLIENT_ID` | MSAL public client ID |
-| `VITE_ENTRA_API_CLIENT_ID` | API scope audience |
+| `VITE_ENTRA_SPA_CLIENT_ID` | The app registration client ID |
 | `VITE_API_BASE_URL` | Dev or prod Worker origin |
 
 Do not put Worker secrets in Pages. The production Pages origin is `https://app.example.com`; the
@@ -68,8 +67,7 @@ until it passes; do not silently skip the database tier.
 
 | Variable | Dev | Prod |
 |---|---|---|
-| `ENTRA_API_CLIENT_ID` | API app client ID | API app client ID |
-| `ENTRA_API_AUDIENCE` (optional) | defaults to `api://<api-client-id>` | defaults to `api://<api-client-id>` |
+| `ENTRA_API_CLIENT_ID` | Registration client ID / API audience | Registration client ID / API audience |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,https://dev-app.example.com,https://*.todo-dev.pages.dev` | `https://app.example.com,http://localhost:5173` |
 | `RESEND_FROM_EMAIL` | verified sender | verified sender |
 | `KILL_SWITCH` | `false` | `false` |

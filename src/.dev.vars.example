@@ -1,4 +1,3 @@
-# Local-only shortcut: use the same combined registration ID as the SPA.
-# ENTRA_API_AUDIENCE is optional; it defaults to api://<ENTRA_API_CLIENT_ID>.
+# The app uses one Entra registration; this is the same client ID as the SPA.
 ENTRA_API_CLIENT_ID=
 ALLOWED_ORIGINS=http://localhost:5173

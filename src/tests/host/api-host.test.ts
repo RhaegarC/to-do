@@ -19,6 +19,11 @@ const testEnv = {
   ALLOWED_ORIGINS: "http://localhost:5173",
 } as unknown as Env;
 
+const corsEnv = {
+  ALLOWED_ORIGINS: "http://localhost:5173,https://*.todo-dev.pages.dev",
+} as unknown as Env;
+const corsApp = createApp();
+
 function createTestApp() {
   const app = createApp();
 
@@ -77,14 +82,18 @@ describe("API host conventions", () => {
   });
 
   it("allows the configured origin and rejects an unknown origin", async () => {
-    const allowed = await SELF.fetch("https://example.com/health", {
-      method: "OPTIONS",
-      headers: {
-        Origin: "http://localhost:5173",
-        "Access-Control-Request-Method": "GET",
-        "Access-Control-Request-Headers": "Authorization, Content-Type",
+    const allowed = await corsApp.request(
+      "/health",
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: "http://localhost:5173",
+          "Access-Control-Request-Method": "GET",
+          "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
       },
-    });
+      corsEnv,
+    );
 
     expect(allowed.status).toBe(204);
     expect(allowed.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
@@ -94,25 +103,33 @@ describe("API host conventions", () => {
     );
     expect(allowed.headers.get("Access-Control-Allow-Credentials")).toBeNull();
 
-    const denied = await SELF.fetch("https://example.com/health", {
-      method: "OPTIONS",
-      headers: {
-        Origin: "https://evil.example",
-        "Access-Control-Request-Method": "GET",
+    const denied = await corsApp.request(
+      "/health",
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://evil.example",
+          "Access-Control-Request-Method": "GET",
+        },
       },
-    });
+      corsEnv,
+    );
 
     expect(denied.headers.get("Access-Control-Allow-Origin")).toBeNull();
   });
 
   it("allows a dev Pages preview origin by pattern", async () => {
-    const response = await SELF.fetch("https://example.com/health", {
-      method: "OPTIONS",
-      headers: {
-        Origin: "https://preview.todo-dev.pages.dev",
-        "Access-Control-Request-Method": "GET",
+    const response = await corsApp.request(
+      "/health",
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://preview.todo-dev.pages.dev",
+          "Access-Control-Request-Method": "GET",
+        },
       },
-    });
+      corsEnv,
+    );
 
     expect(response.status).toBe(204);
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe(

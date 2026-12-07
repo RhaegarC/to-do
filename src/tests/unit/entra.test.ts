@@ -109,17 +109,11 @@ describe("Entra token validation", () => {
     await expect(verify("not-a-token")).rejects.toThrow();
   });
 
-  it("derives the default audience from the API client ID", () => {
+  it("derives the audience from the single registration client ID", () => {
     expect(getEntraAudience({ ENTRA_API_CLIENT_ID: "client-id" })).toEqual([
       "client-id",
       "api://client-id",
     ]);
-    expect(
-      getEntraAudience({
-        ENTRA_API_CLIENT_ID: "client-id",
-        ENTRA_API_AUDIENCE: "api://custom",
-      }),
-    ).toEqual(["client-id", "api://custom"]);
     expect(getEntraAudience({})).toEqual([]);
   });
 

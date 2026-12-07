@@ -1,6 +1,6 @@
 # Feature 05 — Deployment, environments, and test gates
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 5
 
@@ -18,11 +18,11 @@ for the dev environment, not a production launch.
 
 ## Scope
 
-- Create the Cloudflare Pages project for `/src/page` with `VITE_ENTRA_SPA_CLIENT_ID`,
-  `VITE_ENTRA_API_CLIENT_ID`, and `VITE_API_BASE_URL`.
+- Create the Cloudflare Pages project for `/src/page` with `VITE_ENTRA_SPA_CLIENT_ID` and
+  `VITE_API_BASE_URL`.
 - Create the Worker project for `/src/worker/index.ts` with D1/R2 bindings, vars
-  `ENTRA_API_CLIENT_ID`, `ENTRA_API_AUDIENCE`, `ALLOWED_ORIGINS`, `KILL_SWITCH`, `RESEND_FROM_EMAIL`,
-  and secrets `EXPORT_SIGNING_SECRET` and `RESEND_API_KEY`.
+  `ENTRA_API_CLIENT_ID`, `ALLOWED_ORIGINS`, `KILL_SWITCH`, `RESEND_FROM_EMAIL`, and secrets
+  `EXPORT_SIGNING_SECRET` and `RESEND_API_KEY`.
 - Configure `dev` and `prod` environments with separate D1 databases and R2 buckets.
 - Make each build command run the test suite before building; if Workers Builds cannot run the
   `workerd`-backed database tier, add a documented pre-deploy gate instead of skipping it silently.

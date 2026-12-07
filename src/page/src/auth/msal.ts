@@ -1,17 +1,15 @@
 import { PublicClientApplication, type AccountInfo } from "@azure/msal-browser";
 
-const spaClientId = import.meta.env.VITE_ENTRA_SPA_CLIENT_ID;
-const configuredApiClientId = import.meta.env.VITE_ENTRA_API_CLIENT_ID;
-const apiClientId = configuredApiClientId ?? spaClientId;
+const clientId = import.meta.env.VITE_ENTRA_SPA_CLIENT_ID;
 
 export const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
-export const apiScope = apiClientId ? `api://${apiClientId}/access_as_user` : "";
-export const isAuthConfigured = Boolean(spaClientId && apiClientId && apiBaseUrl);
+export const apiScope = clientId ? `api://${clientId}/access_as_user` : "";
+export const isAuthConfigured = Boolean(clientId && apiBaseUrl);
 
-export const msalInstance = spaClientId
+export const msalInstance = clientId
   ? new PublicClientApplication({
       auth: {
-        clientId: spaClientId,
+        clientId,
         authority: "https://login.microsoftonline.com/common",
         redirectUri: window.location.origin,
       },
@@ -61,11 +59,11 @@ export async function signOut(account: AccountInfo): Promise<void> {
 }
 
 export function adminConsentUrl(tenantId: string): string | null {
-  if (!spaClientId || !tenantId) {
+  if (!clientId || !tenantId) {
     return null;
   }
 
   return `https://login.microsoftonline.com/${encodeURIComponent(
     tenantId,
-  )}/adminconsent?client_id=${encodeURIComponent(spaClientId)}`;
+  )}/adminconsent?client_id=${encodeURIComponent(clientId)}`;
 }
