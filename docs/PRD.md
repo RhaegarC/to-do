@@ -618,7 +618,9 @@ verification protocol.
 
 The source of truth is Cloudflare D1 (SQLite). Attachments live in R2; D1 stores metadata. All IDs
 are UUIDv7 generated client-side where creation may happen offline, otherwise server-side. All
-timestamps are ISO-8601 UTC strings. Booleans are integers 0/1. D1 always enforces foreign keys.
+timestamps are ISO-8601 UTC strings. Creation timestamps have a database default of the current
+time; callers may supply an explicit source timestamp, for example during import. Booleans are
+integers 0/1. D1 always enforces foreign keys.
 
 ### 9.1 Tables
 
