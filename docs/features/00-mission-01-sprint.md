@@ -23,7 +23,7 @@ serve a health check, and run the full offline test suite against the real local
 | [01 — Repository, runtime, and test foundation](archive/01-repository-and-test-foundation.md) | Scaffold `/src/page`, `/src/worker`, `/src/shared`, `/src/migrations`, `/src/tests` and all project tooling under `/src`; Vite, Hono, Drizzle, Zod, Vitest, Cloudflare test plugin; build/test commands. | None | Archived |
 | [02 — Canonical D1 schema and migrations](archive/02-canonical-d1-schema.md) | Implement PRD §9 tables, constraints, indexes, cascades, defaults, and the reviewed Drizzle migration; model/database tests. | 01 | Archived |
 | [03 — API host and conventions](archive/03-api-host-and-conventions.md) | Hono composition, error envelope, request IDs, CORS, body limit, validation, pagination, `/health`, `/api/v1` prefix. | 01 | Archived |
-| [04 — Entra sign-in and JWT validation](04-entra-sign-in-and-jwt.md) | MSAL SPA sign-in, two app registrations, Worker JWT validation, JIT user, `/me`, admin-consent fallback. | 01, 02, 03 | Planned |
+| [04 — Entra sign-in and JWT validation](archive/04-entra-sign-in-and-jwt.md) | MSAL SPA sign-in, two app registrations, Worker JWT validation, auth middleware, JIT user/settings, `/me`, admin-consent fallback. | 01, 02, 03 | Archived |
 | [05 — Deployment, environments, and test gates](05-deployment-and-test-gates.md) | Pages + Worker Cloudflare projects, Workers Builds, dev/prod D1/R2, secrets, guarded migrations, test gate. | 01–04 | Planned |
 
 ## Out of scope
