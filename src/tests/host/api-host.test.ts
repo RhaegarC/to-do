@@ -22,25 +22,25 @@ const testEnv = {
 function createTestApp() {
   const app = createApp();
 
-  app.post("/api/v1/_test/body", async (c) => {
+  app.post("/_test/body", async (c) => {
     const parsed = await parseJsonBody(c, z.object({ name: z.string().min(1) }));
 
     return parsed.ok ? c.json(parsed.data) : parsed.response;
   });
 
-  app.get("/api/v1/_test/query", (c) => {
+  app.get("/_test/query", (c) => {
     const parsed = parseQuery(c, z.object({ limit: z.coerce.number().int().min(1).max(100) }));
 
     return parsed.ok ? c.json(parsed.data) : parsed.response;
   });
 
-  app.get("/api/v1/_test/params/:id", (c) => {
+  app.get("/_test/params/:id", (c) => {
     const parsed = parseParams(c, z.object({ id: z.string().regex(/^\d+$/) }));
 
     return parsed.ok ? c.json(parsed.data) : parsed.response;
   });
 
-  app.get("/api/v1/_test/throw", () => {
+  app.get("/_test/throw", () => {
     throw new Error("boom");
   });
 
@@ -66,12 +66,12 @@ describe("API host conventions", () => {
     expect(JSON.stringify(body)).not.toContain("stack");
   });
 
-  it("scopes the versioned API prefix", async () => {
+  it("protects the versioned API prefix", async () => {
     const response = await SELF.fetch("https://example.com/api/v1/unknown");
     const body = (await response.json()) as ErrorBody;
 
-    expect(response.status).toBe(404);
-    expect(body.error.code).toBe("not_found");
+    expect(response.status).toBe(401);
+    expect(body.error.code).toBe("unauthorized");
     expect(body.error.requestId).toBe(response.headers.get("X-Request-Id"));
     expect(body.error.requestId).toBeTruthy();
   });
@@ -118,7 +118,7 @@ describe("API host conventions", () => {
     const app = createTestApp();
 
     const invalid = await app.request(
-      "/api/v1/_test/body",
+      "/_test/body",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -134,7 +134,7 @@ describe("API host conventions", () => {
     expect(JSON.stringify(invalidBody.error.details)).toContain("name");
 
     const malformed = await app.request(
-      "/api/v1/_test/body",
+      "/_test/body",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -149,17 +149,17 @@ describe("API host conventions", () => {
   it("validates query strings and path params", async () => {
     const app = createTestApp();
 
-    const invalidQuery = await app.request("/api/v1/_test/query?limit=abc", undefined, testEnv);
+    const invalidQuery = await app.request("/_test/query?limit=abc", undefined, testEnv);
     expect(invalidQuery.status).toBe(422);
 
-    const invalidParam = await app.request("/api/v1/_test/params/abc", undefined, testEnv);
+    const invalidParam = await app.request("/_test/params/abc", undefined, testEnv);
     expect(invalidParam.status).toBe(422);
   });
 
   it("rejects a JSON body over 1 MB", async () => {
     const app = createTestApp();
     const response = await app.request(
-      "/api/v1/_test/body",
+      "/_test/body",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -175,7 +175,7 @@ describe("API host conventions", () => {
 
   it("returns a generic 500 envelope without exposing the thrown error", async () => {
     const app = createTestApp();
-    const response = await app.request("/api/v1/_test/throw", undefined, testEnv);
+    const response = await app.request("/_test/throw", undefined, testEnv);
     const body = (await response.json()) as ErrorBody;
 
     expect(response.status).toBe(500);

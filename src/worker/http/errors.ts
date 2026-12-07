@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { EntraClaims } from "../auth/types";
 import type { Env } from "../types";
 
 export type ApiErrorCode =
@@ -17,6 +18,7 @@ export type AppEnv = {
   Bindings: Env;
   Variables: {
     requestId: string;
+    claims?: EntraClaims;
   };
 };
 
