@@ -3,13 +3,8 @@
 Run every command from `src/`. One-time setup:
 
 ```text
-cd src
 npm install
 ```
-
-Local sign-in uses Microsoft Entra ID. See [Microsoft Entra ID setup](entra-setup.md); for local
-development, Option B describes the single-registration shortcut. You will run the Worker and the
-Pages app in two terminals.
 
 ## Migration
 
@@ -18,7 +13,6 @@ Pages app in two terminals.
 Local D1 is the real SQLite engine inside `workerd`. There is no container to start.
 
 ```text
-cd src
 npm run db:migrate:local
 ```
 
@@ -40,52 +34,6 @@ If the schema changes, generate a new migration first, then apply it:
 npm run db:generate
 npm run db:migrate:local
 ```
-
-### Apply R2 to local storage
-
-**There is no R2 migration to apply.** R2 has no schema. Wrangler's local R2 emulation creates the
-`BUCKET` binding's data on first read or write and persists it under
-`src/.wrangler/state/v3/r2`.
-
-Starting the Worker is enough; no credentials or remote bucket are involved. The attachment upload
-feature will create objects when it is added. To reset local objects, stop the Worker and delete the
-local R2 state:
-
-```text
-rm -rf src/.wrangler/state/v3/r2
-```
-
-This affects only local data; it never touches a deployed R2 bucket.
-
-## Front-end Page
-
-### Required Configuration
-
-Create `src/.env` from `src/.env.example`. Vite is configured to load environment files from
-`src/`, beside `package.json`.
-
-For the single app registration:
-
-```text
-VITE_ENTRA_SPA_CLIENT_ID=<client-id>
-VITE_API_BASE_URL=http://localhost:8787
-```
-
-`src/.env` is for the browser and only `VITE_*` values are exposed. Do not put Worker secrets in it.
-The file is gitignored. The app registration must redirect to `http://localhost:5173`; see
-[Entra setup](entra-setup.md).
-
-### Start up command
-
-Keep the Worker running, then start Vite:
-
-```text
-cd src
-npm run dev:page
-```
-
-Open `http://localhost:5173`. If Vite chooses a different port, update `ALLOWED_ORIGINS` in
-`src/.dev.vars` and the SPA redirect URI in Entra.
 
 ## Back-end Worker
 
@@ -120,7 +68,6 @@ Keep secrets out of `.env`. For local runs they belong in `.dev.vars`; for deplo
 ### Start up command
 
 ```text
-cd src
 npx wrangler dev --env="" --port 8787
 ```
 
@@ -142,16 +89,43 @@ Expected response:
 Anonymous `GET http://localhost:8787/api/v1/me` returns `401`; after signing in through the Pages
 app, `/me` returns the provisioned user and settings.
 
+## Front-end Page
+
+### Required Configuration
+
+Create `src/.env` from `src/.env.example`. Vite is configured to load environment files from
+`src/`, beside `package.json`.
+
+For the single app registration:
+
+```text
+VITE_ENTRA_SPA_CLIENT_ID=<client-id>
+VITE_API_BASE_URL=http://localhost:8787
+```
+
+`src/.env` is for the browser and only `VITE_*` values are exposed. Do not put Worker secrets in it.
+The file is gitignored. The app registration must redirect to `http://localhost:5173`; see
+[Entra setup](entra-setup.md).
+
+### Start up command
+
+Keep the Worker running, then start Vite:
+
+```text
+npm run dev:page
+```
+
+Open `http://localhost:5173`. If Vite chooses a different port, update `ALLOWED_ORIGINS` in
+`src/.dev.vars` and the SPA redirect URI in Entra.
+
 ## Run Order
 
 ```text
 # Terminal 1
-cd src
 npm run db:migrate:local
 npx wrangler dev --env="" --port 8787
 
 # Terminal 2
-cd src
 npm run dev:page
 ```
 
