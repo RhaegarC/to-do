@@ -1,6 +1,6 @@
 # Feature 05 — Deployment, environments, and test gates
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 5
 

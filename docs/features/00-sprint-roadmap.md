@@ -1,6 +1,7 @@
 # ToDo v1 sprint roadmap
 
-**Status:** Planned — Sprint 1 is next; Sprints 2–5 are planned.
+**Status:** Sprint 1 feature specs archived; live Entra sign-in and dev Workers Builds deployment
+verification pending. Sprints 2–5 are planned.
 
 **Product reference:** [`docs/PRD.md`](../PRD.md). The PRD is canonical for scope, decisions, data
 model, API, security, and testing. A feature that disagrees with it is either wrong or is proposing
