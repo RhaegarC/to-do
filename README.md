@@ -31,3 +31,4 @@ personal Microsoft account, bring your lists across, and keep everything in one 
 - [Sprint roadmap](docs/features/00-sprint-roadmap.md)
 - [Design parity contract](docs/features/00-design-parity.md)
 - [Development setup](docs/development.md)
+- [Deployment](docs/deployment.md)
