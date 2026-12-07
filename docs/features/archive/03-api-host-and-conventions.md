@@ -1,6 +1,6 @@
 # Feature 03 — API host and conventions
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 3
 
