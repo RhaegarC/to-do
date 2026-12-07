@@ -1,6 +1,6 @@
 # Bug 01 — Microsoft sign-in could not be started
 
-> Severity: Normal · Status: In review — PR [#20](https://github.com/RhaegarC/to-do/pull/20)
+> Severity: Normal · Status: Archived (fixed) — PR [#20](https://github.com/RhaegarC/to-do/pull/20) merged
 > Reported: 2026-12-07 · Feature: 04 (Entra sign-in and JWT validation)
 
 ## Summary
@@ -68,22 +68,22 @@ project’s testing standard treats frontend integration as manual. The fix is v
 typecheck, the Pages build, and the manual sign-in check below. A future browser-level test could
 assert that `initialize()` resolves before `loginRedirect`.
 
+## Follow-up
+
+After the MSAL fix, sign-in reached Microsoft but returned `invalid_scope` for
+`api://<client-id>/access_as_user`. That was a registration problem, not a second code defect: the
+app registration was missing the exposed `access_as_user` scope / self-permission for that
+Application ID URI. Correcting the Entra registration made local sign-in work.
+
 ## Verification
 
 - `npm run typecheck` — passed
 - `npm run build:page` — passed
-- Manual after reloading the Vite dev server:
-  - work/school account reaches Microsoft and returns to `/me`;
-  - personal Microsoft account does the same.
-
-If the browser reaches Microsoft but shows an Entra error, the remaining issue is registration
-configuration, not this bug: check the SPA redirect URI, the exposed `access_as_user` scope, and the
-“work/school + personal” account-type setting.
+- Manual sign-in succeeds after the registration scope correction
 
 ## Close checklist
 
-- [ ] PR #20 merged to `develop`
-- [ ] Manual work/school sign-in succeeds
-- [ ] Manual personal-account sign-in succeeds
-- [ ] Bug file moved to `docs/bugs/archive/`
-- [ ] Bug log updated to the merged PR
+- [x] PR #20 merged to `develop`
+- [x] Manual sign-in succeeds after the registration scope correction
+- [x] Bug file moved to `docs/bugs/archive/`
+- [x] Bug log updated

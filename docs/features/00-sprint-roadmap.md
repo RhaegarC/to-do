@@ -1,7 +1,7 @@
 # ToDo v1 sprint roadmap
 
-**Status:** Sprint 1 feature specs archived; live Entra sign-in and dev Workers Builds deployment
-verification pending. Sprints 2–5 are planned.
+**Status:** Sprint 1 archived — local development and Microsoft sign-in are complete; Cloudflare dev
+deployment is deferred. Sprint 2 is next; Sprints 3–5 are planned.
 
 **Product reference:** [`docs/PRD.md`](../PRD.md). The PRD is canonical for scope, decisions, data
 model, API, security, and testing. A feature that disagrees with it is either wrong or is proposing
@@ -24,7 +24,7 @@ archived.
 
 | Sprint | Mission | Main outcome | Features | Depends on |
 |---|---|---|---|---|
-| 1 | [Foundations](00-mission-01-sprint.md) | Pages/Worker skeleton, canonical D1 schema, Entra sign-in, API host conventions, dev deployment, test tiers | 01–05 | — |
+| 1 | [Foundations](archive/00-mission-01-sprint.md) | Pages/Worker skeleton, canonical D1 schema, Entra sign-in, API host conventions, test tiers; Cloudflare dev deployment deferred | 01–05 | — |
 | 2 | [Personal core](00-mission-02-sprint.md) | Lists, tasks, steps, search, smart views, installable PWA with offline reads | 06–10 | Sprint 1 |
 | 3 | [Collaboration and task depth](00-mission-03-sprint.md) | Roles, invites, shared-list polling, recurrence, private attachments | 11–15 | Sprint 2 |
 | 4 | [Migration and offline continuity](00-mission-04-sprint.md) | Resumable Graph import with attachments/recurrence, offline write queue, conflict review | 16–20 | Sprint 3 |
@@ -32,6 +32,10 @@ archived.
 
 Every sprint has five features. When a new feature appears, attach it to the themed sprint it belongs
 to (or to `backlog.md`); do not create a two-feature sprint.
+
+Sprint 1 is archived with one explicit deferral: the owner will create the Cloudflare projects and
+run the dev deployment later. That deployment is tracked in the archived mission, not as unfinished
+product code.
 
 ## Planning decisions
 
