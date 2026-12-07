@@ -1,6 +1,6 @@
 # Feature 02 — Canonical D1 schema and migrations
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 2
 

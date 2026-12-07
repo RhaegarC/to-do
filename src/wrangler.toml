@@ -1,0 +1,43 @@
+name = "todo"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+# Dev (top-level) non-secret configuration. Set real values in the Workers Builds dashboard.
+[vars]
+# The app registration client ID, used as the expected API audience.
+ENTRA_API_CLIENT_ID = ""
+ALLOWED_ORIGINS = "http://localhost:5173,https://dev-app.example.com,https://*.todo-dev.pages.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "todo-dev"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "todo-attachments-dev"
+
+[env.prod]
+name = "todo-prod"
+
+[env.prod.vars]
+# The app registration client ID, used as the expected API audience.
+ENTRA_API_CLIENT_ID = ""
+ALLOWED_ORIGINS = "https://app.example.com,http://localhost:5173"
+RESEND_FROM_EMAIL = ""
+KILL_SWITCH = "false"
+
+[[env.prod.d1_databases]]
+binding = "DB"
+database_name = "todo-prod"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[env.prod.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "todo-attachments-prod"

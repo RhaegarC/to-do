@@ -1,0 +1,3 @@
+# The app uses one Entra registration; this is the same client ID as the SPA.
+ENTRA_API_CLIENT_ID=
+ALLOWED_ORIGINS=http://localhost:5173
