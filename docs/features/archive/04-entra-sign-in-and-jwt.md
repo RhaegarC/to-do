@@ -1,6 +1,6 @@
 # Feature 04 — Entra sign-in and JWT validation
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 4
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-ID-01–FR-ID-08, §12.2, §12.3, §12.4
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The sign-in
+**Design:** [`/Figma`](../../../Figma); see the [design parity contract](../00-design-parity.md). The sign-in
 screen and consent/error states are UI-bearing.
 
 ## Summary
