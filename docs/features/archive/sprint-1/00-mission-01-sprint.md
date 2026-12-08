@@ -4,8 +4,8 @@
 
 **Sprint:** 1
 
-**Design references:** [`/Figma`](../../../Figma) is the visual source of truth; see the
-[design parity contract](../00-design-parity.md). The sign-in screen and empty app shell are the only
+**Design references:** [`/Figma`](../../../../Figma) is the visual source of truth; see the
+[design parity contract](../../00-design-parity.md). The sign-in screen and empty app shell are the only
 UI surfaces in this sprint; sign-in is not in the prototype, so extend its type/color system.
 
 ## Mission

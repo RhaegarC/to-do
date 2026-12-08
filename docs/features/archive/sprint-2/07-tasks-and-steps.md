@@ -8,7 +8,7 @@
 
 **PRD:** FR-LT-02–FR-LT-09, FR-SH-08, §10.2
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). Task rows,
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). Task rows,
 the inline add composer, and the task detail pane are UI-bearing.
 
 ## Summary

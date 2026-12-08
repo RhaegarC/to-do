@@ -1,6 +1,6 @@
 # Feature 09 — Search
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 9
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-SE-01–FR-SE-04
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The search
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The search
 input, results list, and empty/error states are UI-bearing.
 
 ## Summary
