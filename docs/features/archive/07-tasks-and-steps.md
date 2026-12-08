@@ -1,6 +1,6 @@
 # Feature 07 — Tasks and steps
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 7
 
