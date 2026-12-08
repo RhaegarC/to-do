@@ -41,7 +41,6 @@ import {
   deleteStep,
   deleteTask,
   fetchTasks,
-  moveTask,
   reorderTask,
   updateStep,
   updateTask,
@@ -199,6 +198,17 @@ function isOverdue(value: string | null, completed: boolean): boolean {
 
 function localTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+function localDateValue(offsetDays = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
 }
 
 export default function App() {
@@ -751,16 +761,6 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     }
   }
 
-  async function moveTaskTo(task: ApiTask, targetListId: string) {
-    try {
-      await moveTask(token, task.id, task.version, targetListId);
-      setTasks((current) => current.filter((item) => item.id !== task.id));
-      setSelectedTaskId(null);
-    } catch (error) {
-      handleTaskError(error);
-    }
-  }
-
   async function reorderTasks(task: ApiTask, target: ApiTask) {
     if (task.id === target.id || !canWrite) {
       return;
@@ -1258,7 +1258,6 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
         <TaskDetail
           task={selectedTask}
           listName={selected.name}
-          lists={lists}
           canWrite={canWrite}
           onClose={() => setSelectedTaskId(null)}
           onPatch={async (update) => {
@@ -1266,7 +1265,6 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           }}
           onToggleComplete={() => toggleTaskComplete(selectedTask)}
           onToggleImportant={() => toggleTaskImportant(selectedTask)}
-          onMove={(targetListId) => moveTaskTo(selectedTask, targetListId)}
           onDelete={() => setTaskToDelete(selectedTask)}
           onAddStep={(title) => addStep(selectedTask, title)}
           onUpdateStep={(step, update) => patchStep(selectedTask, step, update)}
@@ -1533,13 +1531,11 @@ function TaskRow({
 type TaskDetailProps = {
   task: ApiTask;
   listName: string;
-  lists: ApiList[];
   canWrite: boolean;
   onClose: () => void;
   onPatch: (update: Omit<TaskUpdate, "expectedVersion">) => Promise<void>;
   onToggleComplete: () => Promise<void>;
   onToggleImportant: () => Promise<void>;
-  onMove: (targetListId: string) => Promise<void>;
   onDelete: () => void;
   onAddStep: (title: string) => Promise<ApiStep>;
   onUpdateStep: (
@@ -1553,13 +1549,11 @@ type TaskDetailProps = {
 function TaskDetail({
   task,
   listName,
-  lists,
   canWrite,
   onClose,
   onPatch,
   onToggleComplete,
   onToggleImportant,
-  onMove,
   onDelete,
   onAddStep,
   onUpdateStep,
@@ -1569,8 +1563,11 @@ function TaskDetail({
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes);
   const [dueDate, setDueDate] = useState(task.dueAt?.slice(0, 10) ?? "");
+  const [dueMenuOpen, setDueMenuOpen] = useState(false);
+  const [pickingDate, setPickingDate] = useState(false);
   const [newStep, setNewStep] = useState("");
   const [busy, setBusy] = useState(false);
+  const dateInputRef = useRef<HTMLInputElement>(null);
   const completed = Boolean(task.completedAt);
   const important = task.importance === "high";
 
@@ -1585,6 +1582,23 @@ function TaskDetail({
   useEffect(() => {
     setDueDate(task.dueAt?.slice(0, 10) ?? "");
   }, [task.id, task.dueAt]);
+
+  useEffect(() => {
+    if (!pickingDate) {
+      return;
+    }
+
+    const input = dateInputRef.current;
+
+    if (input) {
+      input.focus();
+      try {
+        input.showPicker?.();
+      } catch {
+        // Browsers may block showPicker; the focused date input still works.
+      }
+    }
+  }, [pickingDate]);
 
   async function commitTitle() {
     const next = title.trim();
@@ -1641,6 +1655,19 @@ function TaskDetail({
       setDueDate(task.dueAt?.slice(0, 10) ?? "");
     }
   }
+
+  function chooseDueDate(value: string) {
+    setDueDate(value);
+    setDueMenuOpen(false);
+    setPickingDate(false);
+    void saveDueDate(value);
+  }
+
+  const dueOptions = [
+    { label: "Today", value: localDateValue(0) },
+    { label: "Tomorrow", value: localDateValue(1) },
+    { label: "Next Week", value: localDateValue(7) },
+  ];
 
   async function submitStep(event: FormEvent) {
     event.preventDefault();
@@ -1773,63 +1800,23 @@ function TaskDetail({
           )}
         </section>
 
-        <div className="mt-3 rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
-          <label className="flex items-center gap-3 text-sm text-[#605e5c] dark:text-[#d2d0ce]">
-            <Calendar className="size-5 flex-none" aria-hidden="true" />
-            <span className="flex-1">Due date</span>
-            <input
-              className="rounded-sm border border-[#d2d0ce] bg-transparent px-2 py-1 text-xs text-[#323130] dark:border-[#484644] dark:text-[#f3f2f1]"
-              type="date"
-              value={dueDate}
-              onChange={(event) => {
-                setDueDate(event.target.value);
-                void saveDueDate(event.target.value);
-              }}
-              disabled={!canWrite}
-              aria-label="Due date"
-            />
-            {dueDate && canWrite && (
-              <button
-                className="grid size-6 flex-none place-items-center rounded-sm text-[#797775] hover:bg-[#f3f2f1] dark:hover:bg-[#323130]"
-                onClick={() => {
-                  setDueDate("");
-                  void saveDueDate("");
-                }}
-                aria-label="Clear due date"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </label>
-        </div>
-
-        {canWrite && lists.length > 1 && (
-          <div className="mt-3 rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
-            <label className="flex items-center gap-3 text-sm text-[#605e5c] dark:text-[#d2d0ce]">
-              <ListChecks className="size-5 flex-none" aria-hidden="true" />
-              <span className="flex-1">Move to</span>
-              <select
-                className="max-w-[170px] rounded-sm border border-[#d2d0ce] bg-transparent px-2 py-1 text-xs text-[#323130] dark:border-[#484644] dark:bg-[#292929] dark:text-[#f3f2f1]"
-                value=""
-                onChange={(event) => {
-                  if (event.target.value) {
-                    void onMove(event.target.value);
-                  }
-                }}
-                aria-label="Move task to another list"
-              >
-                <option value="">Choose a list</option>
-                {lists
-                  .filter((list) => list.id !== task.listId)
-                  .map((list) => (
-                    <option key={list.id} value={list.id}>
-                      {list.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          </div>
-        )}
+        <button
+          type="button"
+          className="mt-3 flex w-full items-center gap-3 rounded-sm border border-[#e7e9e4] bg-white p-4 text-left text-sm text-[#605e5c] shadow-sm disabled:cursor-default dark:border-[#3b3a39] dark:bg-[#292929] dark:text-[#d2d0ce]"
+          onClick={() => {
+            setDueMenuOpen(true);
+            setPickingDate(false);
+          }}
+          disabled={!canWrite}
+        >
+          <Calendar className="size-5 flex-none" aria-hidden="true" />
+          <span className="flex-1">Add Due Date</span>
+          {task.dueAt && (
+            <span className="text-xs text-[#2564cf] dark:text-[#69a7ff]">
+              {formatDueDate(task.dueAt)}
+            </span>
+          )}
+        </button>
 
         <label className="mt-3 block rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
           <span className="mb-2 block text-xs font-semibold text-[#797775] dark:text-[#c8c6c4]">
@@ -1859,6 +1846,78 @@ function TaskDetail({
           </button>
         )}
       </div>
+
+      {dueMenuOpen && (
+        <div className="absolute inset-0 z-20">
+          <button
+            className="absolute inset-0 bg-black/25"
+            onClick={() => {
+              setDueMenuOpen(false);
+              setPickingDate(false);
+            }}
+            aria-label="Close due date menu"
+          />
+          <div
+            className="absolute inset-x-0 bottom-0 rounded-t-md border-t border-[#e1dfdd] bg-white p-2 shadow-2xl dark:border-[#3b3a39] dark:bg-[#292929]"
+            role="menu"
+            aria-label="Due date options"
+          >
+            <div className="flex items-center justify-between px-2 py-1">
+              <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#999c96]">
+                Due date
+              </p>
+              <button
+                className="grid size-7 place-items-center rounded-sm text-[#797775] hover:bg-[#f3f2f1] dark:text-[#c8c6c4] dark:hover:bg-[#323130]"
+                onClick={() => {
+                  setDueMenuOpen(false);
+                  setPickingDate(false);
+                }}
+                aria-label="Close due date menu"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {dueOptions.map((option) => (
+              <button
+                key={option.label}
+                className="flex w-full items-center gap-3 rounded-sm px-3 py-2.5 text-left text-sm text-[#323130] hover:bg-[#f3f2f1] dark:text-[#f3f2f1] dark:hover:bg-[#323130]"
+                role="menuitem"
+                onClick={() => chooseDueDate(option.value)}
+              >
+                <Calendar className="size-4 flex-none text-[#797775]" aria-hidden="true" />
+                {option.label}
+              </button>
+            ))}
+
+            {!pickingDate ? (
+              <button
+                className="flex w-full items-center gap-3 rounded-sm px-3 py-2.5 text-left text-sm text-[#2564cf] hover:bg-[#e5efff] dark:text-[#69a7ff] dark:hover:bg-[#263b5e]"
+                role="menuitem"
+                onClick={() => setPickingDate(true)}
+              >
+                <Calendar className="size-4 flex-none" aria-hidden="true" />
+                Pick a Date
+              </button>
+            ) : (
+              <div className="px-2 pb-1 pt-2">
+                <input
+                  ref={dateInputRef}
+                  className="h-10 w-full rounded-sm border border-[#d2d0ce] bg-white px-3 text-sm text-[#323130] dark:border-[#484644] dark:bg-[#1b1a19] dark:text-[#f3f2f1]"
+                  type="date"
+                  value={dueDate}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      chooseDueDate(event.target.value);
+                    }
+                  }}
+                  aria-label="Pick a due date"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </aside>
   );
 }
