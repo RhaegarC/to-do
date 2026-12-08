@@ -65,9 +65,10 @@ import {
 } from "./auth/msal";
 import { uuidv7 } from "../../shared/ids";
 import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
+import MembersDialog from "./MembersDialog";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
 import { sortKeyBetween } from "../../shared/lists";
-import { cacheKeys, clearPersistedCache, readLastSynced, writeLastSynced } from "./query";
+import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
 type MeResponse = {
   user: {
@@ -702,6 +703,7 @@ function Workspace({
   const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
@@ -815,6 +817,15 @@ function Workspace({
           } else {
             setTasksError(formatApiError(error));
           }
+
+          if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+            purgeListCache(accountKey, selectedId);
+
+            if (error.status === 404) {
+              setLists((current) => current.filter((entry) => entry.id !== selectedId));
+              setSelectedId(null);
+            }
+          }
         }
       })
       .finally(() => {
@@ -920,6 +931,10 @@ function Workspace({
             setViewError("Showing saved data. Reconnect to refresh.");
           } else {
             setViewError(formatApiError(error));
+          }
+
+          if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+            void refreshLists();
           }
         }
       })
@@ -1033,6 +1048,14 @@ function Workspace({
       setViewError(formatApiError(error));
     } finally {
       setViewLoading(false);
+    }
+  }
+
+  async function refreshLists() {
+    try {
+      setLists(sortLists(await fetchLists(token)));
+    } catch (error) {
+      setActionError(formatApiError(error));
     }
   }
 
@@ -1223,6 +1246,13 @@ function Workspace({
 
   function handleTaskError(error: unknown) {
     setTasksError(formatApiError(error));
+
+    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+      if (selectedId) {
+        purgeListCache(accountKey, selectedId);
+      }
+    }
+
     if (error instanceof ApiError && error.status === 409) {
       void refreshTasks();
     }
@@ -1355,6 +1385,7 @@ function Workspace({
 
   function openSearch() {
     setSearchOpen(true);
+    setMembersOpen(false);
     setActiveView(null);
     setSelectedId(null);
     setSelectedTaskId(null);
@@ -1561,6 +1592,7 @@ function Workspace({
                 setSearchOpen(false);
                 setActiveView(id);
                 setSelectedId(null);
+                setMembersOpen(false);
                 setSelectedTaskId(null);
                 setMenuId(null);
                 setSidebarOpen(false);
@@ -1593,12 +1625,13 @@ function Workspace({
               canMoveUp={index > 0}
               canMoveDown={index < lists.length - 1}
               openMenuUp={index >= lists.length - 3}
-              readOnly={offline}
+              readOnly={offline || list.role !== "owner"}
               onSelect={() => {
                 setSearchOpen(false);
                 setActiveView(null);
                 setSelectedId(list.id);
                 setSelectedTaskId(null);
+                setMembersOpen(false);
                 setMenuId(null);
                 setSidebarOpen(false);
               }}
@@ -1753,30 +1786,50 @@ function Workspace({
                   {activeViewLabel}
                 </h1>
               ) : selected ? (
-                <EditableListTitle
-                  key={selected.id}
-                  list={selected}
-                  shouldFocus={focusListNameId === selected.id}
-                  readOnly={offline}
-                  onFocusHandled={() => setFocusListNameId(null)}
-                  onSave={(name) => renameList(selected, name)}
-                />
+                selected.role === "owner" ? (
+                  <EditableListTitle
+                    key={selected.id}
+                    list={selected}
+                    shouldFocus={focusListNameId === selected.id}
+                    readOnly={offline}
+                    onFocusHandled={() => setFocusListNameId(null)}
+                    onSave={(name) => renameList(selected, name)}
+                  />
+                ) : (
+                  <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                    {selected.name}
+                  </h1>
+                )
               ) : (
                 <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
                   Your lists
                 </h1>
               )}
-              <p className="mt-1 text-[13px] text-white/85">
-                {activeView
-                  ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`
-                  : selected
-                    ? selected.isDefault
-                      ? "Default list"
-                      : "Personal list"
-                    : lists.length
-                      ? "Choose a list to get started"
-                      : "Create a list to get started"}
-              </p>
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <p className="text-[13px] text-white/85">
+                  {activeView
+                    ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`
+                    : selected
+                      ? selected.isDefault
+                        ? "Default list"
+                        : selected.role === "owner"
+                          ? "Personal list"
+                          : `${selected.role === "editor" ? "Editor" : "Viewer"} access`
+                      : lists.length
+                        ? "Choose a list to get started"
+                        : "Create a list to get started"}
+                </p>
+                {selected && !activeView && !searchOpen && (
+                  <button
+                    className="flex min-h-8 flex-none items-center gap-1.5 rounded-sm bg-white/15 px-2.5 text-xs font-semibold text-white hover:bg-white/25 disabled:cursor-default disabled:opacity-50"
+                    onClick={() => setMembersOpen(true)}
+                    disabled={offline}
+                  >
+                    <Users className="size-4" aria-hidden="true" />
+                    Members
+                  </button>
+                )}
+              </div>
             </>
           )}
         </header>
@@ -2165,6 +2218,21 @@ function Workspace({
           busy={busy}
           onClose={() => setDeleteTarget(null)}
           onConfirm={() => removeList(deleteTarget)}
+        />
+      )}
+
+      {membersOpen && selected && (
+        <MembersDialog
+          list={selected}
+          token={token}
+          currentUserId={me.user.id}
+          onClose={() => setMembersOpen(false)}
+          onRefreshLists={refreshLists}
+          onLeft={() => {
+            setLists((current) => current.filter((entry) => entry.id !== selected.id));
+            setSelectedId(null);
+            setMembersOpen(false);
+          }}
         />
       )}
 
@@ -3128,8 +3196,15 @@ function ListNavItem({
           </span>
         )}
         {list.role !== "owner" && (
-          <span title={`Shared list · ${list.role}`} aria-label={`Shared list, ${list.role}`}>
-            <Users className="size-4 flex-none text-[#797775] dark:text-[#a19f9d]" aria-hidden="true" />
+          <span
+            className="flex flex-none items-center gap-1 text-[#797775] dark:text-[#a19f9d]"
+            title={`Shared list · ${list.role}`}
+            aria-label={`Shared list, ${list.role}`}
+          >
+            <Users className="size-4" aria-hidden="true" />
+            <span className="rounded bg-[#e4e8e3] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#6e7c72] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
+              {list.role}
+            </span>
           </span>
         )}
       </button>
