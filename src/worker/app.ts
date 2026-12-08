@@ -13,6 +13,7 @@ import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { requestIdMiddleware } from "./http/request-id";
 import { listRoutes } from "./lists/routes";
 import { listTaskRoutes, stepRoutes, taskRoutes } from "./tasks/routes";
+import { viewRoutes } from "./views/routes";
 
 const DEFAULT_ALLOWED_ORIGIN = "http://localhost:5173";
 const ALLOWED_HEADERS = [
@@ -78,6 +79,7 @@ export function createApp(options: AppOptions = {}) {
   api.route("/lists", listTaskRoutes);
   api.route("/tasks", taskRoutes);
   api.route("/steps", stepRoutes);
+  api.route("/views", viewRoutes);
 
   api.notFound((c) => errorResponse(c, 404, "not_found", "Not found"));
   app.route(API_PREFIX, api);

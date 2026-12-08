@@ -15,6 +15,7 @@ import {
 import { getCurrentUser } from "../auth/current-user";
 import { errorResponse, type AppContext, type AppEnv } from "../http/errors";
 import { parseJsonBody, parseParams, parseQuery } from "../http/validation";
+import { addToMyDay, removeFromMyDay } from "../views/service";
 import {
   completeTask,
   createStep,
@@ -290,6 +291,50 @@ taskRoutes.post("/:id/complete", async (c) => {
   }
 
   return c.json({ task: result.task });
+});
+
+taskRoutes.post("/:id/my-day", async (c) => {
+  const user = await getCurrentUser(c);
+
+  if (!user) {
+    return errorResponse(c, 401, "unauthorized", "Authentication required");
+  }
+
+  const params = parseParams(c, taskParamsSchema);
+
+  if (!params.ok) {
+    return params.response;
+  }
+
+  const result = await addToMyDay(c.env.DB, user.id, params.data.id);
+
+  if (!result.ok) {
+    return errorResponse(c, 404, "not_found", "Task not found");
+  }
+
+  return c.body(null, 204);
+});
+
+taskRoutes.delete("/:id/my-day", async (c) => {
+  const user = await getCurrentUser(c);
+
+  if (!user) {
+    return errorResponse(c, 401, "unauthorized", "Authentication required");
+  }
+
+  const params = parseParams(c, taskParamsSchema);
+
+  if (!params.ok) {
+    return params.response;
+  }
+
+  const result = await removeFromMyDay(c.env.DB, user.id, params.data.id);
+
+  if (!result.ok) {
+    return errorResponse(c, 404, "not_found", "Task not found");
+  }
+
+  return c.body(null, 204);
 });
 
 taskRoutes.post("/:id/steps", async (c) => {
