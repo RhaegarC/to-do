@@ -2,6 +2,8 @@ import type { AccountInfo } from "@azure/msal-browser";
 import {
   ArrowDown,
   ArrowUp,
+  Calendar,
+  Check,
   GripVertical,
   ListChecks,
   Loader2,
@@ -33,6 +35,21 @@ import {
   type ListUpdate,
 } from "./api/lists";
 import {
+  completeTask,
+  createStep,
+  createTask,
+  deleteStep,
+  deleteTask,
+  fetchTasks,
+  reorderTask,
+  updateStep,
+  updateTask,
+  type ApiStep,
+  type ApiTask,
+  type StepUpdate,
+  type TaskUpdate,
+} from "./api/tasks";
+import {
   adminConsentUrl,
   apiBaseUrl,
   getApiToken,
@@ -41,6 +58,7 @@ import {
   signIn,
   signOut,
 } from "./auth/msal";
+import { uuidv7 } from "../../shared/ids";
 import { sortKeyBetween } from "../../shared/lists";
 
 type MeResponse = {
@@ -125,6 +143,72 @@ function sortLists(lists: ApiList[]): ApiList[] {
 
     return left.createdAt.localeCompare(right.createdAt);
   });
+}
+
+function sortTasks(tasks: ApiTask[]): ApiTask[] {
+  return [...tasks].sort((left, right) => {
+    if (left.sortKey !== right.sortKey) {
+      return left.sortKey < right.sortKey ? -1 : 1;
+    }
+
+    return left.createdAt.localeCompare(right.createdAt);
+  });
+}
+
+function sortSteps(steps: ApiStep[]): ApiStep[] {
+  return [...steps].sort((left, right) => {
+    if (left.sortKey !== right.sortKey) {
+      return left.sortKey < right.sortKey ? -1 : 1;
+    }
+
+    return left.createdAt.localeCompare(right.createdAt);
+  });
+}
+
+function formatDueDate(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const due = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.round((due.getTime() - start.getTime()) / 86_400_000);
+
+  if (days === 0) {
+    return "Today";
+  }
+
+  if (days === 1) {
+    return "Tomorrow";
+  }
+
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function isOverdue(value: string | null, completed: boolean): boolean {
+  if (!value || completed) {
+    return false;
+  }
+
+  return new Date(value).getTime() < Date.now();
+}
+
+function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+function localDateValue(offsetDays = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
 }
 
 export default function App() {
@@ -355,9 +439,24 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [focusListNameId, setFocusListNameId] = useState<string | null>(null);
+  const [tasks, setTasks] = useState<ApiTask[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [newTask, setNewTask] = useState("");
+  const [addingTask, setAddingTask] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(true);
+  const [taskToDelete, setTaskToDelete] = useState<ApiTask | null>(null);
+  const [taskBusy, setTaskBusy] = useState(false);
+  const [taskDraggingId, setTaskDraggingId] = useState<string | null>(null);
+  const [taskDragOverId, setTaskDragOverId] = useState<string | null>(null);
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
+  const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
+  const canWrite = Boolean(selected && selected.role !== "viewer");
+  const openTasks = tasks.filter((task) => !task.completedAt);
+  const completedTasks = tasks.filter((task) => task.completedAt);
 
   useEffect(() => {
     if (selectedId && lists.some((list) => list.id === selectedId)) {
@@ -368,6 +467,44 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       lists.find((list) => list.id === me.settings.defaultListId) ?? lists[0] ?? null;
     setSelectedId(fallback?.id ?? null);
   }, [lists, me.settings.defaultListId, selectedId]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setTasks([]);
+      setSelectedTaskId(null);
+      setTasksError(null);
+      setTasksLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    setTasks([]);
+    setTasksLoading(true);
+    setTasksError(null);
+    setSelectedTaskId(null);
+
+    fetchTasks(token, selectedId, "all")
+      .then((next) => {
+        if (active) {
+          setTasks(sortTasks(next));
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setTasksError(formatApiError(error));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setTasksLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedId, token]);
 
   async function refreshAfterConflict() {
     try {
@@ -497,8 +634,253 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     }
   }
 
+  function applyTask(updated: ApiTask) {
+    setTasks((current) =>
+      sortTasks(current.map((task) => (task.id === updated.id ? updated : task))),
+    );
+  }
+
+  function applyStep(taskId: string, updated: ApiStep) {
+    setTasks((current) =>
+      current.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              steps: sortSteps(
+                task.steps.map((step) => (step.id === updated.id ? updated : step)),
+              ),
+            }
+          : task,
+      ),
+    );
+  }
+
+  async function refreshTasks() {
+    if (!selectedId) {
+      return;
+    }
+
+    try {
+      const next = await fetchTasks(token, selectedId, "all");
+      setTasks(sortTasks(next));
+      setSelectedTaskId((current) =>
+        current && next.some((task) => task.id === current) ? current : null,
+      );
+    } catch {
+      // The visible error already describes the conflict.
+    }
+  }
+
+  function handleTaskError(error: unknown) {
+    setTasksError(formatApiError(error));
+    if (error instanceof ApiError && error.status === 409) {
+      void refreshTasks();
+    }
+  }
+
+  async function patchTask(task: ApiTask, update: Omit<TaskUpdate, "expectedVersion">) {
+    try {
+      const updated = await updateTask(token, task.id, {
+        expectedVersion: task.version,
+        ...update,
+      });
+      applyTask(updated);
+      return updated;
+    } catch (error) {
+      handleTaskError(error);
+      throw error;
+    }
+  }
+
+  async function toggleTaskComplete(task: ApiTask) {
+    try {
+      const updated = await completeTask(
+        token,
+        task.id,
+        task.version,
+        !task.completedAt,
+      );
+      applyTask(updated);
+      if (!updated.completedAt) {
+        setCompletedOpen(true);
+      }
+    } catch (error) {
+      handleTaskError(error);
+    }
+  }
+
+  async function toggleTaskImportant(task: ApiTask) {
+    try {
+      await patchTask(task, {
+        importance: task.importance === "high" ? "normal" : "high",
+      });
+    } catch {
+      // The error banner is set by patchTask.
+    }
+  }
+
+  async function addTask(event: FormEvent) {
+    event.preventDefault();
+
+    const title = newTask.trim();
+
+    if (!title || !selected || !canWrite) {
+      return;
+    }
+
+    setAddingTask(true);
+    setTasksError(null);
+
+    try {
+      const created = await createTask(token, selected.id, { id: uuidv7(), title });
+      setTasks((current) => sortTasks([...current, created]));
+      setNewTask("");
+      setSelectedTaskId(created.id);
+    } catch (error) {
+      handleTaskError(error);
+    } finally {
+      setAddingTask(false);
+    }
+  }
+
+  async function removeTask(task: ApiTask) {
+    setTaskBusy(true);
+    setTasksError(null);
+
+    try {
+      await deleteTask(token, task.id);
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      setTaskToDelete(null);
+      if (selectedTaskId === task.id) {
+        setSelectedTaskId(null);
+      }
+    } catch (error) {
+      handleTaskError(error);
+    } finally {
+      setTaskBusy(false);
+    }
+  }
+
+  async function reorderTasks(task: ApiTask, target: ApiTask) {
+    if (task.id === target.id || !canWrite) {
+      return;
+    }
+
+    const sourceIndex = tasks.findIndex((item) => item.id === task.id);
+    const targetIndex = tasks.findIndex((item) => item.id === target.id);
+
+    if (sourceIndex < 0 || targetIndex < 0) {
+      return;
+    }
+
+    const remaining = tasks.filter((item) => item.id !== task.id);
+    const targetInRemaining = remaining.findIndex((item) => item.id === target.id);
+    const insertionIndex =
+      sourceIndex < targetIndex ? targetInRemaining + 1 : targetInRemaining;
+    const reordered = [...remaining];
+    reordered.splice(insertionIndex, 0, task);
+    const updatedIndex = reordered.findIndex((item) => item.id === task.id);
+    const before = reordered[updatedIndex - 1]?.sortKey ?? null;
+    const after = reordered[updatedIndex + 1]?.sortKey ?? null;
+
+    try {
+      const updated = await reorderTask(
+        token,
+        task.id,
+        task.version,
+        sortKeyBetween(before, after),
+      );
+      applyTask(updated);
+    } catch (error) {
+      handleTaskError(error);
+    }
+  }
+
+  async function addStep(task: ApiTask, title: string) {
+    try {
+      const created = await createStep(token, task.id, title);
+      setTasks((current) =>
+        current.map((item) =>
+          item.id === task.id
+            ? { ...item, steps: sortSteps([...item.steps, created]) }
+            : item,
+        ),
+      );
+      return created;
+    } catch (error) {
+      handleTaskError(error);
+      throw error;
+    }
+  }
+
+  async function patchStep(
+    task: ApiTask,
+    step: ApiStep,
+    update: Omit<StepUpdate, "expectedVersion">,
+  ) {
+    try {
+      const updated = await updateStep(token, step.id, {
+        expectedVersion: step.version,
+        ...update,
+      });
+      applyStep(task.id, updated);
+      return updated;
+    } catch (error) {
+      handleTaskError(error);
+      throw error;
+    }
+  }
+
+  async function removeStep(task: ApiTask, step: ApiStep) {
+    try {
+      await deleteStep(token, step.id);
+      setTasks((current) =>
+        current.map((item) =>
+          item.id === task.id
+            ? { ...item, steps: item.steps.filter((entry) => entry.id !== step.id) }
+            : item,
+        ),
+      );
+    } catch (error) {
+      handleTaskError(error);
+    }
+  }
+
+  async function reorderSteps(task: ApiTask, step: ApiStep, target: ApiStep) {
+    if (step.id === target.id) {
+      return;
+    }
+
+    const sourceIndex = task.steps.findIndex((item) => item.id === step.id);
+    const targetIndex = task.steps.findIndex((item) => item.id === target.id);
+
+    if (sourceIndex < 0 || targetIndex < 0) {
+      return;
+    }
+
+    const remaining = task.steps.filter((item) => item.id !== step.id);
+    const targetInRemaining = remaining.findIndex((item) => item.id === target.id);
+    const insertionIndex =
+      sourceIndex < targetIndex ? targetInRemaining + 1 : targetInRemaining;
+    const reordered = [...remaining];
+    reordered.splice(insertionIndex, 0, step);
+    const updatedIndex = reordered.findIndex((item) => item.id === step.id);
+    const before = reordered[updatedIndex - 1]?.sortKey ?? null;
+    const after = reordered[updatedIndex + 1]?.sortKey ?? null;
+
+    try {
+      await patchStep(task, step, { sortKey: sortKeyBetween(before, after) });
+    } catch {
+      // The error banner is set by patchStep.
+    }
+  }
+
   return (
-    <main className="grid h-dvh grid-cols-[280px_minmax(420px,1fr)] overflow-hidden bg-[#f3f2f1] text-[#323130] max-[1100px]:grid-cols-[230px_minmax(400px,1fr)] max-md:block dark:bg-[#1b1a19] dark:text-[#f3f2f1]">
+    <main
+      className={`grid h-dvh grid-cols-[280px_minmax(420px,1fr)] overflow-hidden bg-[#f3f2f1] text-[#323130] max-[1100px]:grid-cols-[230px_minmax(400px,1fr)] max-md:block dark:bg-[#1b1a19] dark:text-[#f3f2f1] ${
+        selectedTask ? "min-[1101px]:grid-cols-[280px_minmax(420px,1fr)_450px]" : ""
+      }`}
+    >
       {sidebarOpen && (
         <button
           className="fixed inset-0 z-30 bg-[#1b1f1b]/30 backdrop-blur-[2px] md:hidden"
@@ -571,6 +953,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               openMenuUp={index >= lists.length - 3}
               onSelect={() => {
                 setSelectedId(list.id);
+                setSelectedTaskId(null);
                 setMenuId(null);
                 setSidebarOpen(false);
               }}
@@ -707,6 +1090,22 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
+          {tasksError && (
+            <div
+              className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
+              role="alert"
+            >
+              <span>{tasksError}</span>
+              <button
+                className="grid size-5 flex-none place-items-center rounded-sm hover:bg-white/15"
+                onClick={() => setTasksError(null)}
+                aria-label="Dismiss task error"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           {!selected && (
             <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
               <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
@@ -723,13 +1122,156 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
-          {defaultList && selected && defaultList.id !== selected.id && (
-            <p className="mx-auto mt-4 max-w-lg text-center text-xs text-white/80">
-              Your default list is “{defaultList.name}”.
+          {selected && tasksLoading && (
+            <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Loading tasks…
             </p>
           )}
+
+          {selected && !tasksLoading && (
+            <div className="w-full">
+              {openTasks.map((task) => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  selected={selectedTaskId === task.id}
+                  canWrite={canWrite}
+                  dragging={taskDraggingId === task.id}
+                  dragOver={taskDragOverId === task.id}
+                  onSelect={() => setSelectedTaskId(task.id)}
+                  onToggleComplete={() => {
+                    void toggleTaskComplete(task);
+                  }}
+                  onToggleImportant={() => {
+                    void toggleTaskImportant(task);
+                  }}
+                  onDragStart={() => setTaskDraggingId(task.id)}
+                  onDragOver={() => setTaskDragOverId(task.id)}
+                  onDrop={(sourceId) => {
+                    const source = tasks.find((item) => item.id === sourceId);
+                    setTaskDraggingId(null);
+                    setTaskDragOverId(null);
+                    if (source) {
+                      void reorderTasks(source, task);
+                    }
+                  }}
+                  onDragEnd={() => {
+                    setTaskDraggingId(null);
+                    setTaskDragOverId(null);
+                  }}
+                />
+              ))}
+
+              {completedTasks.length > 0 && (
+                <div className="mt-4">
+                  <button
+                    className="mb-2 flex items-center gap-2 rounded-sm bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-[#323130] shadow-sm dark:bg-[#292929] dark:text-[#f3f2f1]"
+                    onClick={() => setCompletedOpen((value) => !value)}
+                    aria-expanded={completedOpen}
+                  >
+                    <span
+                      className={`text-[#797775] transition-transform ${
+                        completedOpen ? "rotate-90" : ""
+                      }`}
+                      aria-hidden="true"
+                    >
+                      ›
+                    </span>
+                    Completed
+                    <span className="rounded bg-[#eff0ed] px-1.5 text-[9px] text-[#92958f] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
+                      {completedTasks.length}
+                    </span>
+                  </button>
+
+                  {completedOpen &&
+                    completedTasks.map((task) => (
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        selected={selectedTaskId === task.id}
+                        canWrite={canWrite}
+                        dragging={taskDraggingId === task.id}
+                        dragOver={taskDragOverId === task.id}
+                        onSelect={() => setSelectedTaskId(task.id)}
+                        onToggleComplete={() => {
+                          void toggleTaskComplete(task);
+                        }}
+                        onToggleImportant={() => {
+                          void toggleTaskImportant(task);
+                        }}
+                        onDragStart={() => setTaskDraggingId(task.id)}
+                        onDragOver={() => setTaskDragOverId(task.id)}
+                        onDrop={(sourceId) => {
+                          const source = tasks.find((item) => item.id === sourceId);
+                          setTaskDraggingId(null);
+                          setTaskDragOverId(null);
+                          if (source) {
+                            void reorderTasks(source, task);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setTaskDraggingId(null);
+                          setTaskDragOverId(null);
+                        }}
+                      />
+                    ))}
+                </div>
+              )}
+
+              {defaultList && defaultList.id !== selected.id && (
+                <p className="mt-4 text-center text-xs text-white/80">
+                  Your default list is “{defaultList.name}”.
+                </p>
+              )}
+            </div>
+          )}
         </div>
+
+        {selected && canWrite && (
+          <form
+            className="relative z-10 mx-10 mb-5 flex min-h-[46px] items-center gap-2.5 rounded-sm bg-white/95 px-2.5 shadow-sm max-md:mx-3 max-md:mb-3 dark:bg-[#292929]"
+            onSubmit={addTask}
+          >
+            {addingTask ? (
+              <Loader2
+                className="size-5 flex-none animate-spin text-[#2564cf]"
+                aria-hidden="true"
+              />
+            ) : (
+              <Plus className="size-5 flex-none text-[#2564cf]" aria-hidden="true" />
+            )}
+            <input
+              className="min-w-0 flex-1 bg-transparent text-sm text-[#323130] placeholder:text-[#868a83] dark:text-[#f3f2f1]"
+              value={newTask}
+              onChange={(event) => setNewTask(event.target.value)}
+              placeholder="Add a task"
+              aria-label="New task title"
+              maxLength={1_000}
+              disabled={addingTask}
+            />
+          </form>
+        )}
       </section>
+
+      {selectedTask && selected && (
+        <TaskDetail
+          task={selectedTask}
+          listName={selected.name}
+          canWrite={canWrite}
+          onClose={() => setSelectedTaskId(null)}
+          onPatch={async (update) => {
+            await patchTask(selectedTask, update);
+          }}
+          onToggleComplete={() => toggleTaskComplete(selectedTask)}
+          onToggleImportant={() => toggleTaskImportant(selectedTask)}
+          onDelete={() => setTaskToDelete(selectedTask)}
+          onAddStep={(title) => addStep(selectedTask, title)}
+          onUpdateStep={(step, update) => patchStep(selectedTask, step, update)}
+          onDeleteStep={(step) => removeStep(selectedTask, step)}
+          onReorderStep={(step, target) => reorderSteps(selectedTask, step, target)}
+        />
+      )}
 
       {dialog?.kind === "rename" && (
         <ListNameDialog
@@ -750,6 +1292,15 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           busy={busy}
           onClose={() => setDeleteTarget(null)}
           onConfirm={() => removeList(deleteTarget)}
+        />
+      )}
+
+      {taskToDelete && (
+        <DeleteTaskDialog
+          task={taskToDelete}
+          busy={taskBusy}
+          onClose={() => setTaskToDelete(null)}
+          onConfirm={() => removeTask(taskToDelete)}
         />
       )}
     </main>
@@ -839,6 +1390,692 @@ function EditableListTitle({
       aria-label="List name"
       spellCheck={false}
     />
+  );
+}
+
+type TaskRowProps = {
+  task: ApiTask;
+  selected: boolean;
+  canWrite: boolean;
+  dragging: boolean;
+  dragOver: boolean;
+  onSelect: () => void;
+  onToggleComplete: () => void;
+  onToggleImportant: () => void;
+  onDragStart: () => void;
+  onDragOver: () => void;
+  onDrop: (sourceId: string) => void;
+  onDragEnd: () => void;
+};
+
+function TaskRow({
+  task,
+  selected,
+  canWrite,
+  dragging,
+  dragOver,
+  onSelect,
+  onToggleComplete,
+  onToggleImportant,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: TaskRowProps) {
+  const completed = Boolean(task.completedAt);
+  const completedSteps = task.steps.filter((step) => step.isCompleted).length;
+  const important = task.importance === "high";
+  const overdue = isOverdue(task.dueAt, completed);
+
+  return (
+    <article
+      className={`group relative mt-0.5 flex min-h-[50px] cursor-pointer items-center gap-3 rounded-sm border border-transparent bg-white px-2.5 py-1.5 shadow-sm transition dark:bg-[#292929] ${
+        selected
+          ? "bg-[#eff6fc] shadow-[inset_3px_0_#2564cf,0_1px_3px_rgb(0_0_0/14%)] dark:bg-[#253b5c]"
+          : "hover:bg-[#f8f8f8] dark:hover:bg-[#323130]"
+      } ${dragging ? "opacity-50" : ""} ${dragOver ? "ring-2 ring-[#2564cf]/40" : ""}`}
+      draggable={canWrite}
+      onDragStart={(event) => {
+        if (!canWrite) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", task.id);
+        onDragStart();
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        onDragOver();
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        onDrop(event.dataTransfer.getData("text/plain"));
+      }}
+      onDragEnd={onDragEnd}
+      onClick={onSelect}
+    >
+      <button
+        className={`grid size-[21px] flex-none place-items-center rounded-full border-[1.5px] ${
+          completed
+            ? "border-[#2564cf] bg-[#2564cf] text-white"
+            : "border-[#9da19b] text-transparent hover:border-[#2564cf]"
+        } disabled:cursor-default`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleComplete();
+        }}
+        disabled={!canWrite}
+        aria-label={completed ? "Mark incomplete" : "Mark complete"}
+      >
+        {completed && <Check className="size-3.5" aria-hidden="true" />}
+      </button>
+
+      <div className="min-w-0 flex-1">
+        <strong
+          className={`block truncate text-[16px] font-semibold ${
+            completed
+              ? "text-[#9a9d97] line-through dark:text-[#a19f9d]"
+              : "text-[#343733] dark:text-[#f3f2f1]"
+          }`}
+        >
+          {task.title}
+        </strong>
+        {(task.dueAt || task.steps.length > 0) && (
+          <div className="mt-1 flex items-center gap-2 text-[10px] text-[#949790] dark:text-[#b3b0ad]">
+            {task.dueAt && (
+              <span
+                className={`flex items-center gap-1 ${
+                  overdue ? "text-[#b06152]" : ""
+                }`}
+              >
+                <Calendar className="size-3" aria-hidden="true" />
+                {formatDueDate(task.dueAt)}
+              </span>
+            )}
+            {task.steps.length > 0 && (
+              <span>
+                {completedSteps} of {task.steps.length}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <button
+        className={`grid size-8 flex-none place-items-center rounded-md ${
+          important
+            ? "text-[#ad8133]"
+            : "text-[#b1b3ae] hover:bg-[#f5f1e6] hover:text-[#9a7b38]"
+        } disabled:cursor-default`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleImportant();
+        }}
+        disabled={!canWrite}
+        aria-label={important ? "Remove importance" : "Mark important"}
+      >
+        <Star className="size-[18px]" fill={important ? "currentColor" : "none"} aria-hidden="true" />
+      </button>
+
+      {canWrite && (
+        <GripVertical
+          className="size-4 flex-none cursor-grab text-[#b1b3ae] opacity-0 group-hover:opacity-100"
+          aria-hidden="true"
+        />
+      )}
+    </article>
+  );
+}
+
+type TaskDetailProps = {
+  task: ApiTask;
+  listName: string;
+  canWrite: boolean;
+  onClose: () => void;
+  onPatch: (update: Omit<TaskUpdate, "expectedVersion">) => Promise<void>;
+  onToggleComplete: () => Promise<void>;
+  onToggleImportant: () => Promise<void>;
+  onDelete: () => void;
+  onAddStep: (title: string) => Promise<ApiStep>;
+  onUpdateStep: (
+    step: ApiStep,
+    update: Omit<StepUpdate, "expectedVersion">,
+  ) => Promise<ApiStep>;
+  onDeleteStep: (step: ApiStep) => Promise<void>;
+  onReorderStep: (step: ApiStep, target: ApiStep) => Promise<void>;
+};
+
+function TaskDetail({
+  task,
+  listName,
+  canWrite,
+  onClose,
+  onPatch,
+  onToggleComplete,
+  onToggleImportant,
+  onDelete,
+  onAddStep,
+  onUpdateStep,
+  onDeleteStep,
+  onReorderStep,
+}: TaskDetailProps) {
+  const [title, setTitle] = useState(task.title);
+  const [notes, setNotes] = useState(task.notes);
+  const [dueDate, setDueDate] = useState(task.dueAt?.slice(0, 10) ?? "");
+  const [dueMenuOpen, setDueMenuOpen] = useState(false);
+  const [pickingDate, setPickingDate] = useState(false);
+  const [newStep, setNewStep] = useState("");
+  const [busy, setBusy] = useState(false);
+  const dateInputRef = useRef<HTMLInputElement>(null);
+  const completed = Boolean(task.completedAt);
+  const important = task.importance === "high";
+
+  useEffect(() => {
+    setTitle(task.title);
+  }, [task.id, task.title]);
+
+  useEffect(() => {
+    setNotes(task.notes);
+  }, [task.id, task.notes]);
+
+  useEffect(() => {
+    setDueDate(task.dueAt?.slice(0, 10) ?? "");
+  }, [task.id, task.dueAt]);
+
+  useEffect(() => {
+    if (!pickingDate) {
+      return;
+    }
+
+    const input = dateInputRef.current;
+
+    if (input) {
+      input.focus();
+      try {
+        input.showPicker?.();
+      } catch {
+        // Browsers may block showPicker; the focused date input still works.
+      }
+    }
+  }, [pickingDate]);
+
+  async function commitTitle() {
+    const next = title.trim();
+
+    if (!next) {
+      setTitle(task.title);
+      return;
+    }
+
+    if (next === task.title || !canWrite) {
+      setTitle(task.title);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onPatch({ title: next });
+    } catch {
+      setTitle(task.title);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function commitNotes() {
+    if (notes === task.notes || !canWrite) {
+      return;
+    }
+
+    try {
+      await onPatch({ notes });
+    } catch {
+      setNotes(task.notes);
+    }
+  }
+
+  async function saveDueDate(value: string) {
+    if (!canWrite) {
+      return;
+    }
+
+    const next = value ? `${value}T00:00:00.000Z` : null;
+
+    if (next === task.dueAt) {
+      return;
+    }
+
+    try {
+      await onPatch({
+        dueAt: next,
+        dueTimeZone: next ? localTimeZone() : null,
+      });
+    } catch {
+      setDueDate(task.dueAt?.slice(0, 10) ?? "");
+    }
+  }
+
+  function chooseDueDate(value: string) {
+    setDueDate(value);
+    setDueMenuOpen(false);
+    setPickingDate(false);
+    void saveDueDate(value);
+  }
+
+  const dueOptions = [
+    { label: "Today", value: localDateValue(0) },
+    { label: "Tomorrow", value: localDateValue(1) },
+    { label: "Next Week", value: localDateValue(7) },
+  ];
+
+  async function submitStep(event: FormEvent) {
+    event.preventDefault();
+    const next = newStep.trim();
+
+    if (!next || !canWrite || task.steps.length >= 200) {
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onAddStep(next);
+      setNewStep("");
+    } catch {
+      // The parent banner reports the failure.
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[450px] flex-col border-l border-[#e1dfdd] bg-[#f3f2f1] text-[#323130] shadow-2xl max-md:top-12 max-md:left-0 max-md:right-0 max-md:w-auto max-md:max-w-none max-md:overflow-x-hidden dark:border-[#3b3a39] dark:bg-[#202020] dark:text-[#f3f2f1] min-[1101px]:relative min-[1101px]:z-auto min-[1101px]:h-dvh min-[1101px]:w-auto min-[1101px]:max-w-none min-[1101px]:shadow-none">
+      <header className="flex min-h-14 items-center justify-between gap-3 px-4">
+        <button
+          className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-[#2564cf] dark:text-[#69a7ff]"
+          onClick={onClose}
+        >
+          <span className="text-2xl font-light leading-none" aria-hidden="true">
+            ‹
+          </span>
+          <span className="truncate">{listName}</span>
+        </button>
+        <button
+          className="grid size-8 flex-none place-items-center rounded-sm text-[#797775] hover:bg-[#e5efff] hover:text-[#2564cf] dark:text-[#c8c6c4] dark:hover:bg-[#263b5e]"
+          onClick={onClose}
+          aria-label="Close task"
+        >
+          <X className="size-4" aria-hidden="true" />
+        </button>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-4 pb-8">
+        <section className="rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
+          <div className="flex items-start gap-3">
+            <button
+              className={`mt-1 grid size-[21px] flex-none place-items-center rounded-full border-[1.5px] ${
+                completed
+                  ? "border-[#2564cf] bg-[#2564cf] text-white"
+                  : "border-[#9da19b] text-transparent hover:border-[#2564cf]"
+              } disabled:cursor-default`}
+              onClick={() => {
+                void onToggleComplete();
+              }}
+              disabled={!canWrite}
+              aria-label={completed ? "Mark incomplete" : "Mark complete"}
+            >
+              {completed && <Check className="size-3.5" aria-hidden="true" />}
+            </button>
+
+            <input
+              className="min-w-0 flex-1 bg-transparent text-lg font-semibold text-[#323130] dark:text-[#f3f2f1]"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={() => {
+                void commitTitle();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+              maxLength={1_000}
+              readOnly={!canWrite}
+              aria-label="Task title"
+            />
+
+            <button
+              className={`grid size-8 flex-none place-items-center rounded-md ${
+                important ? "text-[#ad8133]" : "text-[#b1b3ae] hover:text-[#9a7b38]"
+              } disabled:cursor-default`}
+              onClick={() => {
+                void onToggleImportant();
+              }}
+              disabled={!canWrite}
+              aria-label={important ? "Remove importance" : "Mark important"}
+            >
+              <Star
+                className="size-5"
+                fill={important ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-0.5">
+            {task.steps.map((step) => (
+              <StepRow
+                key={`${step.id}-${step.version}`}
+                step={step}
+                canWrite={canWrite}
+                onToggle={() =>
+                  onUpdateStep(step, { isCompleted: !step.isCompleted })
+                }
+                onRename={(next) => onUpdateStep(step, { title: next })}
+                onDelete={() => onDeleteStep(step)}
+                onReorder={(sourceId) => {
+                  const source = task.steps.find((item) => item.id === sourceId);
+                  if (source) {
+                    void onReorderStep(source, step);
+                  }
+                }}
+              />
+            ))}
+          </div>
+
+          {canWrite && task.steps.length < 200 && (
+            <form className="mt-2 flex items-center gap-2 border-t border-[#e1dfdd] pt-2 dark:border-[#3b3a39]" onSubmit={submitStep}>
+              <Plus className="size-4 flex-none text-[#2564cf]" aria-hidden="true" />
+              <input
+                className="min-w-0 flex-1 bg-transparent py-1 text-sm text-[#2564cf] placeholder:text-[#2564cf]/80"
+                value={newStep}
+                onChange={(event) => setNewStep(event.target.value)}
+                placeholder="Add a step"
+                aria-label="New step title"
+                maxLength={500}
+                disabled={busy}
+              />
+            </form>
+          )}
+        </section>
+
+        <button
+          type="button"
+          className="mt-3 flex w-full items-center gap-3 rounded-sm border border-[#e7e9e4] bg-white p-4 text-left text-sm text-[#605e5c] shadow-sm disabled:cursor-default dark:border-[#3b3a39] dark:bg-[#292929] dark:text-[#d2d0ce]"
+          onClick={() => {
+            setDueMenuOpen(true);
+            setPickingDate(false);
+          }}
+          disabled={!canWrite}
+        >
+          <Calendar className="size-5 flex-none" aria-hidden="true" />
+          <span className="flex-1">
+            {dueDate
+              ? `Due ${formatDueDate(`${dueDate}T00:00:00.000Z`)}`
+              : "Add Due Date"}
+          </span>
+        </button>
+
+        <label className="mt-3 block rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
+          <span className="mb-2 block text-xs font-semibold text-[#797775] dark:text-[#c8c6c4]">
+            Notes
+          </span>
+          <textarea
+            className="min-h-[110px] w-full resize-none bg-transparent text-sm leading-relaxed text-[#555954] dark:text-[#d2d0ce]"
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            onBlur={() => {
+              void commitNotes();
+            }}
+            maxLength={100_000}
+            readOnly={!canWrite}
+            placeholder="Add note"
+            aria-label="Task notes"
+          />
+        </label>
+
+        {canWrite && (
+          <button
+            className="mt-6 flex items-center gap-2 text-sm text-[#a65349] hover:text-[#8e453d]"
+            onClick={onDelete}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+            Delete task
+          </button>
+        )}
+      </div>
+
+      {dueMenuOpen && (
+        <div className="absolute inset-0 z-20">
+          <button
+            className="absolute inset-0 bg-black/25"
+            onClick={() => {
+              setDueMenuOpen(false);
+              setPickingDate(false);
+            }}
+            aria-label="Close due date menu"
+          />
+          <div
+            className="absolute inset-x-0 bottom-0 rounded-t-md border-t border-[#e1dfdd] bg-white p-2 shadow-2xl dark:border-[#3b3a39] dark:bg-[#292929]"
+            role="menu"
+            aria-label="Due date options"
+          >
+            <div className="flex items-center justify-between px-2 py-1">
+              <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#999c96]">
+                Due date
+              </p>
+              <button
+                className="grid size-7 place-items-center rounded-sm text-[#797775] hover:bg-[#f3f2f1] dark:text-[#c8c6c4] dark:hover:bg-[#323130]"
+                onClick={() => {
+                  setDueMenuOpen(false);
+                  setPickingDate(false);
+                }}
+                aria-label="Close due date menu"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {dueOptions.map((option) => (
+              <button
+                key={option.label}
+                className="flex w-full items-center gap-3 rounded-sm px-3 py-2.5 text-left text-sm text-[#323130] hover:bg-[#f3f2f1] dark:text-[#f3f2f1] dark:hover:bg-[#323130]"
+                role="menuitem"
+                onClick={() => chooseDueDate(option.value)}
+              >
+                <Calendar className="size-4 flex-none text-[#797775]" aria-hidden="true" />
+                {option.label}
+              </button>
+            ))}
+
+            {!pickingDate ? (
+              <button
+                className="flex w-full items-center gap-3 rounded-sm px-3 py-2.5 text-left text-sm text-[#2564cf] hover:bg-[#e5efff] dark:text-[#69a7ff] dark:hover:bg-[#263b5e]"
+                role="menuitem"
+                onClick={() => setPickingDate(true)}
+              >
+                <Calendar className="size-4 flex-none" aria-hidden="true" />
+                Pick a Date
+              </button>
+            ) : (
+              <div className="px-2 pb-1 pt-2">
+                <input
+                  ref={dateInputRef}
+                  className="h-10 w-full rounded-sm border border-[#d2d0ce] bg-white px-3 text-sm text-[#323130] dark:border-[#484644] dark:bg-[#1b1a19] dark:text-[#f3f2f1]"
+                  type="date"
+                  value={dueDate}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      chooseDueDate(event.target.value);
+                    }
+                  }}
+                  aria-label="Pick a due date"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function StepRow({
+  step,
+  canWrite,
+  onToggle,
+  onRename,
+  onDelete,
+  onReorder,
+}: {
+  step: ApiStep;
+  canWrite: boolean;
+  onToggle: () => Promise<ApiStep>;
+  onRename: (title: string) => Promise<ApiStep>;
+  onDelete: () => Promise<void>;
+  onReorder: (sourceId: string) => void;
+}) {
+  const [title, setTitle] = useState(step.title);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setTitle(step.title);
+  }, [step.id, step.title]);
+
+  async function commit() {
+    const next = title.trim();
+
+    if (!next) {
+      setTitle(step.title);
+      return;
+    }
+
+    if (next === step.title) {
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onRename(next);
+    } catch {
+      setTitle(step.title);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="group/step flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-[#f7f7f7] dark:hover:bg-[#323130]"
+      draggable={canWrite}
+      onDragStart={(event) => {
+        if (!canWrite) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", step.id);
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        onReorder(event.dataTransfer.getData("text/plain"));
+      }}
+    >
+      {canWrite && (
+        <GripVertical
+          className="size-3.5 flex-none cursor-grab text-[#b1b3ae] opacity-0 group-hover/step:opacity-100"
+          aria-hidden="true"
+        />
+      )}
+      <input
+        type="checkbox"
+        className="size-4 flex-none accent-[#2564cf]"
+        checked={step.isCompleted}
+        onChange={() => {
+          void onToggle().catch(() => {
+            // The parent banner reports the failure.
+          });
+        }}
+        disabled={!canWrite}
+        aria-label={step.isCompleted ? "Mark step incomplete" : "Mark step complete"}
+      />
+      <input
+        className={`min-w-0 flex-1 bg-transparent text-sm ${
+          step.isCompleted
+            ? "text-[#a0a39d] line-through"
+            : "text-[#5e625d] dark:text-[#d2d0ce]"
+        }`}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        onBlur={() => {
+          void commit();
+        }}
+        readOnly={!canWrite}
+        maxLength={500}
+        aria-label="Step title"
+        disabled={busy}
+      />
+      {canWrite && (
+        <button
+          className="grid size-6 flex-none place-items-center rounded-sm text-[#b1b3ae] opacity-0 hover:bg-[#f6e9e7] hover:text-[#a65349] group-hover/step:opacity-100"
+          onClick={() => {
+            void onDelete();
+          }}
+          aria-label="Delete step"
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DeleteTaskDialog({
+  task,
+  busy,
+  onConfirm,
+  onClose,
+}: {
+  task: ApiTask;
+  busy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4">
+      <div
+        className="w-full max-w-sm rounded-sm bg-white p-5 text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-task-title"
+      >
+        <h2 id="delete-task-title" className="text-lg font-semibold">
+          Delete “{task.title}”?
+        </h2>
+        <p className="mt-2 text-sm text-[#797775] dark:text-[#c8c6c4]">
+          This permanently deletes the task and its steps.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            className="min-h-9 rounded-sm border border-[#d2d0ce] px-3 text-xs font-semibold hover:bg-[#f3f2f1] dark:border-[#484644] dark:hover:bg-[#323130]"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button
+            className="flex min-h-9 items-center gap-2 rounded-sm bg-[#a65349] px-4 text-xs font-semibold text-white hover:bg-[#8e453d] disabled:opacity-60"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+            Delete task
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

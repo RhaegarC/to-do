@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { listCreateSchema, listParamsSchema, listUpdateSchema } from "../../shared/schemas";
-import { ensureUser } from "../auth/users";
+import { getCurrentUser } from "../auth/current-user";
 import { errorResponse, type AppContext, type AppEnv } from "../http/errors";
 import { parseJsonBody, parseParams } from "../http/validation";
 import {
@@ -13,16 +13,6 @@ import {
 } from "./service";
 
 export const listRoutes = new Hono<AppEnv>();
-
-async function currentUser(c: AppContext) {
-  const claims = c.get("claims");
-
-  if (!claims) {
-    return null;
-  }
-
-  return (await ensureUser(c.env.DB, claims)).user;
-}
 
 function resultError(c: AppContext, result: Extract<ListResult, { ok: false }>) {
   switch (result.reason) {
@@ -40,7 +30,7 @@ function resultError(c: AppContext, result: Extract<ListResult, { ok: false }>) 
 }
 
 listRoutes.get("/", async (c) => {
-  const user = await currentUser(c);
+  const user = await getCurrentUser(c);
 
   if (!user) {
     return errorResponse(c, 401, "unauthorized", "Authentication required");
@@ -50,7 +40,7 @@ listRoutes.get("/", async (c) => {
 });
 
 listRoutes.post("/", async (c) => {
-  const user = await currentUser(c);
+  const user = await getCurrentUser(c);
 
   if (!user) {
     return errorResponse(c, 401, "unauthorized", "Authentication required");
@@ -72,7 +62,7 @@ listRoutes.post("/", async (c) => {
 });
 
 listRoutes.get("/:id", async (c) => {
-  const user = await currentUser(c);
+  const user = await getCurrentUser(c);
 
   if (!user) {
     return errorResponse(c, 401, "unauthorized", "Authentication required");
@@ -94,7 +84,7 @@ listRoutes.get("/:id", async (c) => {
 });
 
 listRoutes.patch("/:id", async (c) => {
-  const user = await currentUser(c);
+  const user = await getCurrentUser(c);
 
   if (!user) {
     return errorResponse(c, 401, "unauthorized", "Authentication required");
@@ -122,7 +112,7 @@ listRoutes.patch("/:id", async (c) => {
 });
 
 listRoutes.delete("/:id", async (c) => {
-  const user = await currentUser(c);
+  const user = await getCurrentUser(c);
 
   if (!user) {
     return errorResponse(c, 401, "unauthorized", "Authentication required");
