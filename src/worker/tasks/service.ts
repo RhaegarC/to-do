@@ -112,7 +112,7 @@ export type UpdateStepInput = {
   sortKey?: string;
 };
 
-type TaskRow = {
+export type TaskRow = {
   id: string;
   list_id: string;
   title: string;
@@ -135,7 +135,7 @@ type TaskRow = {
   role?: string;
 };
 
-type StepRow = {
+export type StepRow = {
   id: string;
   task_id: string;
   title: string;
@@ -170,7 +170,7 @@ function importance(value: string): TaskImportance {
   throw new Error("invalid_task_importance");
 }
 
-function toStepRecord(row: StepRow): StepRecord {
+export function toStepRecord(row: StepRow): StepRecord {
   return {
     id: row.id,
     taskId: row.task_id,
@@ -183,7 +183,7 @@ function toStepRecord(row: StepRow): StepRecord {
   };
 }
 
-function toTaskRecord(row: TaskRow, steps: StepRecord[]): TaskRecord {
+export function toTaskRecord(row: TaskRow, steps: StepRecord[]): TaskRecord {
   return {
     id: row.id,
     listId: row.list_id,
