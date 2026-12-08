@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   Star,
+  Sun,
   Trash2,
   Users,
   X,
@@ -59,6 +60,7 @@ import {
   signOut,
 } from "./auth/msal";
 import { uuidv7 } from "../../shared/ids";
+import { fetchView, addToMyDay, removeFromMyDay, type SmartView } from "./api/views";
 import { sortKeyBetween } from "../../shared/lists";
 
 type MeResponse = {
@@ -77,6 +79,20 @@ type MeResponse = {
 };
 
 type DialogState = { kind: "rename"; list: ApiList } | null;
+
+type ViewGroupState = {
+  key: string;
+  label: string;
+  taskIds: string[];
+};
+
+const smartViews: Array<{ id: SmartView; label: string; Icon: typeof Sun }> = [
+  { id: "my-day", label: "My Day", Icon: Sun },
+  { id: "planned", label: "Planned", Icon: Calendar },
+  { id: "important", label: "Important", Icon: Star },
+  { id: "tasks", label: "Tasks", Icon: ListChecks },
+  { id: "completed", label: "Completed", Icon: Check },
+];
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -429,6 +445,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   const [selectedId, setSelectedId] = useState<string | null>(
     me.settings.defaultListId ?? lists[0]?.id ?? null,
   );
+  const [activeView, setActiveView] = useState<SmartView | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApiList | null>(null);
@@ -450,15 +467,51 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   const [taskBusy, setTaskBusy] = useState(false);
   const [taskDraggingId, setTaskDraggingId] = useState<string | null>(null);
   const [taskDragOverId, setTaskDragOverId] = useState<string | null>(null);
+  const [viewGroups, setViewGroups] = useState<ViewGroupState[]>([]);
+  const [viewNextCursor, setViewNextCursor] = useState<string | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [myDayTaskIds, setMyDayTaskIds] = useState<Set<string>>(() => new Set());
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const canWrite = Boolean(selected && selected.role !== "viewer");
+  const canWrite = Boolean(selected && !activeView && selected.role !== "viewer");
+  const selectedTaskCanWrite = selectedTask
+    ? selectedTask.listRole
+      ? selectedTask.listRole !== "viewer"
+      : canWrite
+    : false;
   const openTasks = tasks.filter((task) => !task.completedAt);
   const completedTasks = tasks.filter((task) => task.completedAt);
+  const activeViewLabel = smartViews.find((view) => view.id === activeView)?.label;
+  const viewTaskById = new Map(tasks.map((task) => [task.id, task]));
+  const viewEmptyTitle =
+    activeView === "my-day"
+      ? "Your day is clear"
+      : activeView === "planned"
+        ? "Nothing planned"
+        : activeView === "important"
+          ? "Nothing important"
+          : activeView === "completed"
+            ? "Nothing completed yet"
+            : "No open tasks";
+  const viewEmptyBody =
+    activeView === "my-day"
+      ? "Add tasks to My Day to plan what comes next."
+      : activeView === "planned"
+        ? "Tasks with due dates will appear here."
+        : activeView === "important"
+          ? "Star a task to mark it important."
+          : activeView === "completed"
+            ? "Completed tasks will appear here."
+            : "Create a task in a list to see it here.";
 
   useEffect(() => {
+    if (activeView) {
+      return;
+    }
+
     if (selectedId && lists.some((list) => list.id === selectedId)) {
       return;
     }
@@ -466,10 +519,10 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     const fallback =
       lists.find((list) => list.id === me.settings.defaultListId) ?? lists[0] ?? null;
     setSelectedId(fallback?.id ?? null);
-  }, [lists, me.settings.defaultListId, selectedId]);
+  }, [activeView, lists, me.settings.defaultListId, selectedId]);
 
   useEffect(() => {
-    if (!selectedId) {
+    if (activeView || !selectedId) {
       setTasks([]);
       setSelectedTaskId(null);
       setTasksError(null);
@@ -504,7 +557,119 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     return () => {
       active = false;
     };
-  }, [selectedId, token]);
+  }, [activeView, selectedId, token]);
+
+  function applyViewResponse(
+    response: Awaited<ReturnType<typeof fetchView>>,
+    options: { append?: boolean; preserveSelection?: boolean } = {},
+  ) {
+    const flat = response.groups.flatMap((group) => group.tasks);
+
+    setTasks((current) => (options.append ? [...current, ...flat] : flat));
+    setViewGroups((current) => {
+      const next = options.append ? [...current] : [];
+
+      for (const group of response.groups) {
+        const existing = next.find((entry) => entry.key === group.key);
+
+        if (existing) {
+          existing.taskIds = [...existing.taskIds, ...group.tasks.map((task) => task.id)];
+        } else {
+          next.push({
+            key: group.key,
+            label: group.label,
+            taskIds: group.tasks.map((task) => task.id),
+          });
+        }
+      }
+
+      return next;
+    });
+    setViewNextCursor(response.nextCursor);
+
+    if (response.view === "my-day" && !options.append) {
+      setMyDayTaskIds(new Set(flat.map((task) => task.id)));
+    }
+
+    if (options.preserveSelection) {
+      const ids = new Set(flat.map((task) => task.id));
+      setSelectedTaskId((current) => (current && ids.has(current) ? current : null));
+    } else {
+      setSelectedTaskId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!activeView) {
+      setViewGroups([]);
+      setViewNextCursor(null);
+      setViewError(null);
+      setViewLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    setTasks([]);
+    setViewGroups([]);
+    setViewNextCursor(null);
+    setViewError(null);
+    setViewLoading(true);
+    setSelectedTaskId(null);
+
+    fetchView(token, activeView)
+      .then((response) => {
+        if (active) {
+          applyViewResponse(response);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setViewError(formatApiError(error));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setViewLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeView, token]);
+
+  async function refreshActiveView() {
+    if (!activeView) {
+      return;
+    }
+
+    try {
+      applyViewResponse(await fetchView(token, activeView), {
+        preserveSelection: true,
+      });
+    } catch (error) {
+      setViewError(formatApiError(error));
+    }
+  }
+
+  async function loadMoreView() {
+    if (!activeView || !viewNextCursor) {
+      return;
+    }
+
+    setViewLoading(true);
+    try {
+      applyViewResponse(await fetchView(token, activeView, viewNextCursor), {
+        append: true,
+        preserveSelection: true,
+      });
+    } catch (error) {
+      setViewError(formatApiError(error));
+    } finally {
+      setViewLoading(false);
+    }
+  }
 
   async function refreshAfterConflict() {
     try {
@@ -548,6 +713,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       const created = await createList(token, "Untitled list");
 
       setLists((current) => sortLists([...current, created]));
+      setActiveView(null);
       setSelectedId(created.id);
       setFocusListNameId(created.id);
       setSidebarOpen(false);
@@ -685,6 +851,9 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
         ...update,
       });
       applyTask(updated);
+      if (activeView) {
+        void refreshActiveView();
+      }
       return updated;
     } catch (error) {
       handleTaskError(error);
@@ -704,6 +873,9 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       if (!updated.completedAt) {
         setCompletedOpen(true);
       }
+      if (activeView) {
+        void refreshActiveView();
+      }
     } catch (error) {
       handleTaskError(error);
     }
@@ -716,6 +888,34 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       });
     } catch {
       // The error banner is set by patchTask.
+    }
+  }
+
+  async function toggleMyDay(task: ApiTask) {
+    const inMyDay = myDayTaskIds.has(task.id);
+
+    try {
+      if (inMyDay) {
+        await removeFromMyDay(token, task.id);
+      } else {
+        await addToMyDay(token, task.id);
+      }
+
+      setMyDayTaskIds((current) => {
+        const next = new Set(current);
+        if (inMyDay) {
+          next.delete(task.id);
+        } else {
+          next.add(task.id);
+        }
+        return next;
+      });
+
+      if (activeView === "my-day") {
+        await refreshActiveView();
+      }
+    } catch (error) {
+      handleTaskError(error);
     }
   }
 
@@ -753,6 +953,9 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       setTaskToDelete(null);
       if (selectedTaskId === task.id) {
         setSelectedTaskId(null);
+      }
+      if (activeView) {
+        void refreshActiveView();
       }
     } catch (error) {
       handleTaskError(error);
@@ -931,6 +1134,33 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           </button>
         </div>
 
+        <nav
+          className="mt-4 border-b border-[#e1dfdd] pb-3 dark:border-[#3b3a39]"
+          aria-label="Smart views"
+        >
+          {smartViews.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-sm px-2.5 text-left text-sm ${
+                activeView === id
+                  ? "bg-[#e5efff] font-semibold text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]"
+                  : "text-[#5d625c] hover:bg-[#edebe9] hover:text-[#323130] dark:text-[#d2d0ce] dark:hover:bg-[#323130] dark:hover:text-white"
+              }`}
+              onClick={() => {
+                setActiveView(id);
+                setSelectedId(null);
+                setSelectedTaskId(null);
+                setMenuId(null);
+                setSidebarOpen(false);
+              }}
+              aria-current={activeView === id ? "page" : undefined}
+            >
+              <Icon className="size-[17px] flex-none" aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
         <div className="mt-4 flex items-center justify-between px-2.5">
           <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#999c96]">
             Lists
@@ -943,7 +1173,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             <ListNavItem
               key={list.id}
               list={list}
-              active={selectedId === list.id}
+              active={!activeView && selectedId === list.id}
               isDefault={list.isDefault}
               menuOpen={menuId === list.id}
               dragging={draggingId === list.id}
@@ -952,6 +1182,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               canMoveDown={index < lists.length - 1}
               openMenuUp={index >= lists.length - 3}
               onSelect={() => {
+                setActiveView(null);
                 setSelectedId(list.id);
                 setSelectedTaskId(null);
                 setMenuId(null);
@@ -1047,9 +1278,13 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             <span className="text-sm text-white/80">{lists.length}</span>
           </div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/70">
-            Lists
+            {activeView ? "Smart view" : "Lists"}
           </p>
-          {selected ? (
+          {activeView ? (
+            <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+              {activeViewLabel}
+            </h1>
+          ) : selected ? (
             <EditableListTitle
               key={selected.id}
               list={selected}
@@ -1063,13 +1298,15 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </h1>
           )}
           <p className="mt-1 text-[13px] text-white/85">
-            {selected
-              ? selected.isDefault
-                ? "Default list"
-                : "Personal list"
-              : lists.length
-                ? "Choose a list to get started"
-                : "Create a list to get started"}
+            {activeView
+              ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`
+              : selected
+                ? selected.isDefault
+                  ? "Default list"
+                  : "Personal list"
+                : lists.length
+                  ? "Choose a list to get started"
+                  : "Create a list to get started"}
           </p>
         </header>
 
@@ -1106,7 +1343,90 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
-          {!selected && (
+          {viewError && (
+            <div
+              className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
+              role="alert"
+            >
+              <span>{viewError}</span>
+              <button
+                className="grid size-5 flex-none place-items-center rounded-sm hover:bg-white/15"
+                onClick={() => setViewError(null)}
+                aria-label="Dismiss view error"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {activeView && viewLoading && tasks.length === 0 && (
+            <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Loading {activeViewLabel?.toLowerCase()}…
+            </p>
+          )}
+
+          {activeView && !viewLoading && !viewError && viewGroups.length === 0 && (
+            <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
+              <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
+                <ListChecks className="size-7" aria-hidden="true" />
+              </span>
+              <h2 className="mt-4 text-[19px] font-semibold">{viewEmptyTitle}</h2>
+              <p className="mt-1 text-xs text-white/75">{viewEmptyBody}</p>
+            </div>
+          )}
+
+          {activeView &&
+            viewGroups.map((group) => (
+              <div key={group.key} className="mb-4">
+                <h2 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-[0.08em] text-white/75">
+                  {group.label}
+                </h2>
+                {group.taskIds.map((taskId) => {
+                  const task = viewTaskById.get(taskId);
+                  if (!task) {
+                    return null;
+                  }
+
+                  return (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      selected={selectedTaskId === task.id}
+                      canWrite={task.listRole ? task.listRole !== "viewer" : false}
+                      sortable={false}
+                      dragging={false}
+                      dragOver={false}
+                      onSelect={() => setSelectedTaskId(task.id)}
+                      onToggleComplete={() => {
+                        void toggleTaskComplete(task);
+                      }}
+                      onToggleImportant={() => {
+                        void toggleTaskImportant(task);
+                      }}
+                      onDragStart={() => {}}
+                      onDragOver={() => {}}
+                      onDrop={() => {}}
+                      onDragEnd={() => {}}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+
+          {activeView === "completed" && viewNextCursor && (
+            <button
+              className="mx-auto mb-4 block min-h-9 rounded-sm bg-white/95 px-4 text-xs font-semibold text-[#2564cf] shadow-sm disabled:opacity-60 dark:bg-[#292929] dark:text-[#69a7ff]"
+              onClick={() => {
+                void loadMoreView();
+              }}
+              disabled={viewLoading}
+            >
+              {viewLoading ? "Loading…" : "Load more"}
+            </button>
+          )}
+
+          {!selected && !activeView && (
             <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
               <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
                 <ListChecks className="size-7" aria-hidden="true" />
@@ -1228,7 +1548,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           )}
         </div>
 
-        {selected && canWrite && (
+        {selected && canWrite && !activeView && (
           <form
             className="relative z-10 mx-10 mb-5 flex min-h-[46px] items-center gap-2.5 rounded-sm bg-white/95 px-2.5 shadow-sm max-md:mx-3 max-md:mb-3 dark:bg-[#292929]"
             onSubmit={addTask}
@@ -1254,17 +1574,19 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
         )}
       </section>
 
-      {selectedTask && selected && (
+      {selectedTask && (
         <TaskDetail
           task={selectedTask}
-          listName={selected.name}
-          canWrite={canWrite}
+          listName={selectedTask.listName ?? selected?.name ?? activeViewLabel ?? "Tasks"}
+          canWrite={selectedTaskCanWrite}
+          myDay={myDayTaskIds.has(selectedTask.id)}
           onClose={() => setSelectedTaskId(null)}
           onPatch={async (update) => {
             await patchTask(selectedTask, update);
           }}
           onToggleComplete={() => toggleTaskComplete(selectedTask)}
           onToggleImportant={() => toggleTaskImportant(selectedTask)}
+          onToggleMyDay={() => toggleMyDay(selectedTask)}
           onDelete={() => setTaskToDelete(selectedTask)}
           onAddStep={(title) => addStep(selectedTask, title)}
           onUpdateStep={(step, update) => patchStep(selectedTask, step, update)}
@@ -1397,6 +1719,7 @@ type TaskRowProps = {
   task: ApiTask;
   selected: boolean;
   canWrite: boolean;
+  sortable?: boolean;
   dragging: boolean;
   dragOver: boolean;
   onSelect: () => void;
@@ -1412,6 +1735,7 @@ function TaskRow({
   task,
   selected,
   canWrite,
+  sortable = true,
   dragging,
   dragOver,
   onSelect,
@@ -1434,9 +1758,9 @@ function TaskRow({
           ? "bg-[#eff6fc] shadow-[inset_3px_0_#2564cf,0_1px_3px_rgb(0_0_0/14%)] dark:bg-[#253b5c]"
           : "hover:bg-[#f8f8f8] dark:hover:bg-[#323130]"
       } ${dragging ? "opacity-50" : ""} ${dragOver ? "ring-2 ring-[#2564cf]/40" : ""}`}
-      draggable={canWrite}
+      draggable={canWrite && sortable}
       onDragStart={(event) => {
-        if (!canWrite) {
+        if (!canWrite || !sortable) {
           event.preventDefault();
           return;
         }
@@ -1518,7 +1842,7 @@ function TaskRow({
         <Star className="size-[18px]" fill={important ? "currentColor" : "none"} aria-hidden="true" />
       </button>
 
-      {canWrite && (
+      {canWrite && sortable && (
         <GripVertical
           className="size-4 flex-none cursor-grab text-[#b1b3ae] opacity-0 group-hover:opacity-100"
           aria-hidden="true"
@@ -1532,10 +1856,12 @@ type TaskDetailProps = {
   task: ApiTask;
   listName: string;
   canWrite: boolean;
+  myDay: boolean;
   onClose: () => void;
   onPatch: (update: Omit<TaskUpdate, "expectedVersion">) => Promise<void>;
   onToggleComplete: () => Promise<void>;
   onToggleImportant: () => Promise<void>;
+  onToggleMyDay: () => Promise<void>;
   onDelete: () => void;
   onAddStep: (title: string) => Promise<ApiStep>;
   onUpdateStep: (
@@ -1550,10 +1876,12 @@ function TaskDetail({
   task,
   listName,
   canWrite,
+  myDay,
   onClose,
   onPatch,
   onToggleComplete,
   onToggleImportant,
+  onToggleMyDay,
   onDelete,
   onAddStep,
   onUpdateStep,
@@ -1815,6 +2143,25 @@ function TaskDetail({
               ? `Due ${formatDueDate(`${dueDate}T00:00:00.000Z`)}`
               : "Add Due Date"}
           </span>
+        </button>
+
+        <button
+          type="button"
+          className={`mt-3 flex w-full items-center gap-3 rounded-sm border p-4 text-left text-sm shadow-sm ${
+            myDay
+              ? "border-[#c7dcfa] bg-[#e5efff] text-[#2564cf] dark:border-[#35598d] dark:bg-[#263b5e] dark:text-[#69a7ff]"
+              : "border-[#e7e9e4] bg-white text-[#605e5c] dark:border-[#3b3a39] dark:bg-[#292929] dark:text-[#d2d0ce]"
+          }`}
+          onClick={() => {
+            void onToggleMyDay();
+          }}
+          aria-pressed={myDay}
+        >
+          <Sun className="size-5 flex-none" aria-hidden="true" />
+          <span className="flex-1">
+            {myDay ? "Remove from My Day" : "Add to My Day"}
+          </span>
+          {myDay && <Check className="size-4 flex-none" aria-hidden="true" />}
         </button>
 
         <label className="mt-3 block rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
