@@ -1,6 +1,6 @@
 # Feature 06 — Lists and ordering
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 6
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-LT-01, FR-LT-05, §10.2
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The list
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The list
 navigation, create/rename dialog, and drag-reorder interaction are UI-bearing.
 
 ## Summary

@@ -8,7 +8,7 @@
 
 **PRD:** §11.2, §13.1, §13.5, Appendix E
 
-**Design:** [`/Figma`](../../../Figma); see the [design parity contract](../00-design-parity.md). Only the
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). Only the
 empty app shell and sign-in surface are relevant; this feature does not implement screens.
 
 ## Summary

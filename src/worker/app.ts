@@ -11,6 +11,11 @@ import { jsonBodyLimitMiddleware } from "./http/body-limit";
 import { isOriginAllowed } from "./http/cors";
 import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { requestIdMiddleware } from "./http/request-id";
+import { listRoutes } from "./lists/routes";
+import { searchRoutes } from "./search/routes";
+import { memberRoutes } from "./sharing/routes";
+import { listTaskRoutes, stepRoutes, taskRoutes } from "./tasks/routes";
+import { viewRoutes } from "./views/routes";
 
 const DEFAULT_ALLOWED_ORIGIN = "http://localhost:5173";
 const ALLOWED_HEADERS = [
@@ -71,6 +76,14 @@ export function createApp(options: AppOptions = {}) {
 
     return c.json({ ...result, pendingInviteCount: 0 });
   });
+
+  api.route("/lists", listRoutes);
+  api.route("/lists", listTaskRoutes);
+  api.route("/lists", memberRoutes);
+  api.route("/tasks", taskRoutes);
+  api.route("/steps", stepRoutes);
+  api.route("/views", viewRoutes);
+  api.route("/search", searchRoutes);
 
   api.notFound((c) => errorResponse(c, 404, "not_found", "Not found"));
   app.route(API_PREFIX, api);

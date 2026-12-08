@@ -11,4 +11,45 @@
     min-width: 320px;
     min-height: 100vh;
   }
+
+  button,
+  input,
+  textarea {
+    outline: none;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    box-shadow: 0 0 0 3px rgb(37 100 207 / 20%);
+  }
+}
+
+@layer components {
+  .task-pane {
+    background:
+      linear-gradient(rgb(5 22 41 / 28%), rgb(5 22 41 / 38%)),
+      url("./assets/default-task-background.jpeg") center / cover no-repeat;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .task-pane {
+    background:
+      linear-gradient(rgb(0 9 18 / 38%), rgb(0 9 18 / 48%)),
+      url("./assets/default-task-background.jpeg") center / cover no-repeat;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -1,6 +1,6 @@
 # Feature 11 — Memberships and roles
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 11
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-SH-01, FR-SH-04–FR-SH-09, §12.2
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The share
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The share
 dialog, member list, role selector, transfer/leave/remove confirmations, and role badges are
 UI-bearing.
 

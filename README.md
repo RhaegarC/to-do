@@ -32,3 +32,4 @@ personal Microsoft account, bring your lists across, and keep everything in one 
 - [Design parity contract](docs/features/00-design-parity.md)
 - [Development setup](docs/dev/development.md)
 - [Deployment](docs/dev/deployment.md)
+- [PWA install and offline behavior](docs/dev/pwa.md)

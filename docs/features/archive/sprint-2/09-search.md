@@ -1,6 +1,6 @@
 # Feature 09 — Search
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 9
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-SE-01–FR-SE-04
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The search
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The search
 input, results list, and empty/error states are UI-bearing.
 
 ## Summary
@@ -53,3 +53,9 @@ in Sprint 1/M0; v1 uses `LIKE` unless FTS5 is proven stable.
 - Full-text ranking, stemming, fuzzy matching, or FTS5 as a requirement (evaluate, do not promise).
 - Searching attachments or comments (no comments in v1).
 - Saved searches or search history.
+
+## Implementation decision
+
+**2026-12-08:** v1 uses SQL `LIKE` with `ESCAPE` for literal `%`/`_` matching. FTS5 is not adopted:
+the current query is membership-scoped and bounded, and the reviewed schema has no search index
+that would make FTS5 a clear win. The endpoint contract stays unchanged if FTS5 replaces it later.

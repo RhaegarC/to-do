@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./constants";
+import { isValidTimeZone } from "./tasks";
 
 export const paginationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
@@ -9,4 +10,161 @@ export const paginationQuerySchema = z.object({
 export const taskTitleSchema = z.string().trim().min(1).max(1_000);
 export const taskNotesSchema = z.string().max(100_000);
 
+export const listNameSchema = z.string().trim().min(1).max(200);
+export const sortKeySchema = z.string().min(1).max(255).regex(/^[0-9A-Za-z]+$/);
+export const listIdSchema = z.string().min(1).max(64);
+
+export const listCreateSchema = z
+  .object({
+    id: listIdSchema.optional(),
+    name: listNameSchema,
+    sortKey: sortKeySchema.optional(),
+    isDefault: z.boolean().optional(),
+  })
+  .strict();
+
+export const listUpdateSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    name: listNameSchema.optional(),
+    sortKey: sortKeySchema.optional(),
+    isDefault: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.name !== undefined || value.sortKey !== undefined || value.isDefault !== undefined,
+    { message: "At least one list field is required" },
+  );
+
+export const listParamsSchema = z.object({ id: listIdSchema });
+
+export const taskIdSchema = z.string().min(1).max(64);
+export const stepIdSchema = z.string().min(1).max(64);
+export const importanceSchema = z.enum(["low", "normal", "high"]);
+export const stepTitleSchema = z.string().trim().min(1).max(500);
+export const isoDateTimeSchema = z.iso.datetime({ offset: true });
+export const timeZoneSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine(isValidTimeZone, { message: "Invalid IANA time zone" });
+
+export const taskCreateSchema = z
+  .object({
+    id: taskIdSchema.optional(),
+    title: taskTitleSchema,
+    notes: taskNotesSchema.optional(),
+    dueAt: isoDateTimeSchema.nullable().optional(),
+    dueTimeZone: timeZoneSchema.nullable().optional(),
+    startAt: isoDateTimeSchema.nullable().optional(),
+    reminderAt: isoDateTimeSchema.nullable().optional(),
+    importance: importanceSchema.optional(),
+    sortKey: sortKeySchema.optional(),
+  })
+  .strict();
+
+export const taskUpdateSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    title: taskTitleSchema.optional(),
+    notes: taskNotesSchema.optional(),
+    dueAt: isoDateTimeSchema.nullable().optional(),
+    dueTimeZone: timeZoneSchema.nullable().optional(),
+    startAt: isoDateTimeSchema.nullable().optional(),
+    reminderAt: isoDateTimeSchema.nullable().optional(),
+    importance: importanceSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.title !== undefined ||
+      value.notes !== undefined ||
+      value.dueAt !== undefined ||
+      value.dueTimeZone !== undefined ||
+      value.startAt !== undefined ||
+      value.reminderAt !== undefined ||
+      value.importance !== undefined,
+    { message: "At least one task field is required" },
+  );
+
+export const taskCompleteSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    completed: z.boolean(),
+  })
+  .strict();
+
+export const taskReorderSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    sortKey: sortKeySchema,
+  })
+  .strict();
+
+export const taskMoveSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    targetListId: listIdSchema,
+    sortKey: sortKeySchema.optional(),
+  })
+  .strict();
+
+export const stepCreateSchema = z
+  .object({
+    id: stepIdSchema.optional(),
+    title: stepTitleSchema,
+    isCompleted: z.boolean().optional(),
+    sortKey: sortKeySchema.optional(),
+  })
+  .strict();
+
+export const stepUpdateSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    title: stepTitleSchema.optional(),
+    isCompleted: z.boolean().optional(),
+    sortKey: sortKeySchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.title !== undefined ||
+      value.isCompleted !== undefined ||
+      value.sortKey !== undefined,
+    { message: "At least one step field is required" },
+  );
+
+export const taskListQuerySchema = z.object({
+  view: z.enum(["open", "completed", "all"]).default("all"),
+});
+
+export const searchQuerySchema = z.object({
+  q: z.string().trim().min(2).max(100),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+  cursor: z.string().min(1).optional(),
+  state: z.enum(["open", "completed", "all"]).default("all"),
+});
+
+export const memberRoleSchema = z.enum(["editor", "viewer"]);
+export const memberParamsSchema = z.object({
+  id: listIdSchema,
+  userId: taskIdSchema,
+});
+export const memberRoleUpdateSchema = z.object({ role: memberRoleSchema }).strict();
+export const transferOwnershipSchema = z.object({ userId: taskIdSchema }).strict();
+
+export const taskParamsSchema = z.object({ id: taskIdSchema });
+export const stepParamsSchema = z.object({ id: stepIdSchema });
+
 export type PaginationQuery = z.infer<typeof paginationQuerySchema>;
+export type ListCreateInput = z.infer<typeof listCreateSchema>;
+export type ListUpdateInput = z.infer<typeof listUpdateSchema>;
+export type TaskCreateInput = z.infer<typeof taskCreateSchema>;
+export type TaskUpdateInput = z.infer<typeof taskUpdateSchema>;
+export type TaskCompleteInput = z.infer<typeof taskCompleteSchema>;
+export type TaskReorderInput = z.infer<typeof taskReorderSchema>;
+export type TaskMoveInput = z.infer<typeof taskMoveSchema>;
+export type StepCreateInput = z.infer<typeof stepCreateSchema>;
+export type StepUpdateInput = z.infer<typeof stepUpdateSchema>;
+export type TaskListView = z.infer<typeof taskListQuerySchema>["view"];

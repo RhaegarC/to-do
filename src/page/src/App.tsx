@@ -1,5 +1,59 @@
 import type { AccountInfo } from "@azure/msal-browser";
-import { useEffect, useState, type ReactNode } from "react";
+import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
+import { useRegisterSW } from "virtual:pwa-register/react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Calendar,
+  Check,
+  Download,
+  GripVertical,
+  ListChecks,
+  Loader2,
+  LogOut,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search as SearchIcon,
+  Star,
+  Sun,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
+import {
+  ApiError,
+  createList,
+  deleteList,
+  fetchLists,
+  updateList,
+  type ApiList,
+  type ListUpdate,
+} from "./api/lists";
+import {
+  completeTask,
+  createStep,
+  createTask,
+  deleteStep,
+  deleteTask,
+  fetchTasks,
+  reorderTask,
+  updateStep,
+  updateTask,
+  type ApiStep,
+  type ApiTask,
+  type StepUpdate,
+  type TaskUpdate,
+} from "./api/tasks";
 import {
   adminConsentUrl,
   apiBaseUrl,
@@ -9,6 +63,12 @@ import {
   signIn,
   signOut,
 } from "./auth/msal";
+import { uuidv7 } from "../../shared/ids";
+import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
+import MembersDialog from "./MembersDialog";
+import { searchTasks, type SearchResult, type SearchState } from "./api/search";
+import { sortKeyBetween } from "../../shared/lists";
+import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
 type MeResponse = {
   user: {
@@ -25,10 +85,64 @@ type MeResponse = {
   pendingInviteCount: number;
 };
 
+type DialogState = { kind: "rename"; list: ApiList } | null;
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+type ViewGroupState = {
+  key: string;
+  label: string;
+  taskIds: string[];
+};
+
+const smartViews: Array<{ id: SmartView; label: string; Icon: typeof Sun }> = [
+  { id: "my-day", label: "My Day", Icon: Sun },
+  { id: "planned", label: "Planned", Icon: Calendar },
+  { id: "important", label: "Important", Icon: Star },
+  { id: "tasks", label: "Tasks", Icon: ListChecks },
+  { id: "completed", label: "Completed", Icon: Check },
+];
+
+function PwaBanner({
+  message,
+  actionLabel,
+  onAction,
+  onDismiss,
+}: {
+  message: string;
+  actionLabel: string;
+  onAction: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="fixed inset-x-4 bottom-4 z-[70] mx-auto flex max-w-lg items-center gap-3 rounded-sm bg-[#323130] px-4 py-3 text-sm text-white shadow-2xl dark:bg-[#f3f2f1] dark:text-[#1b1a19]">
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        className="min-h-8 flex-none rounded-sm bg-[#2564cf] px-3 text-xs font-semibold text-white"
+        onClick={onAction}
+      >
+        {actionLabel}
+      </button>
+      <button
+        className="grid size-7 flex-none place-items-center rounded-sm hover:bg-white/15 dark:hover:bg-black/10"
+        onClick={onDismiss}
+        aria-label="Dismiss"
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f3f2f1] px-6 text-[#323130]">
-      <section className="w-full max-w-md rounded-sm bg-white p-8 shadow-sm">{children}</section>
+    <main className="flex min-h-dvh items-center justify-center bg-[#f3f2f1] px-6 text-[#323130] dark:bg-[#1b1a19] dark:text-[#f3f2f1]">
+      <section className="w-full max-w-md rounded-sm bg-white p-8 shadow-sm dark:bg-[#292929]">
+        {children}
+      </section>
     </main>
   );
 }
@@ -59,11 +173,167 @@ function formatAuthError(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function formatApiError(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+
+  return "The request could not be completed.";
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+
+  if (!parts.length) {
+    return "T";
+  }
+
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function sortLists(lists: ApiList[]): ApiList[] {
+  return [...lists].sort((left, right) => {
+    if (left.sortKey !== right.sortKey) {
+      return left.sortKey < right.sortKey ? -1 : 1;
+    }
+
+    return left.createdAt.localeCompare(right.createdAt);
+  });
+}
+
+function sortTasks(tasks: ApiTask[]): ApiTask[] {
+  return [...tasks].sort((left, right) => {
+    if (left.sortKey !== right.sortKey) {
+      return left.sortKey < right.sortKey ? -1 : 1;
+    }
+
+    return left.createdAt.localeCompare(right.createdAt);
+  });
+}
+
+function sortSteps(steps: ApiStep[]): ApiStep[] {
+  return [...steps].sort((left, right) => {
+    if (left.sortKey !== right.sortKey) {
+      return left.sortKey < right.sortKey ? -1 : 1;
+    }
+
+    return left.createdAt.localeCompare(right.createdAt);
+  });
+}
+
+function formatDueDate(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const due = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.round((due.getTime() - start.getTime()) / 86_400_000);
+
+  if (days === 0) {
+    return "Today";
+  }
+
+  if (days === 1) {
+    return "Tomorrow";
+  }
+
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function isOverdue(value: string | null, completed: boolean): boolean {
+  if (!value || completed) {
+    return false;
+  }
+
+  return new Date(value).getTime() < Date.now();
+}
+
+function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+function formatLastSynced(value: string | null): string {
+  if (!value) {
+    return "not yet";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "not yet";
+  }
+
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function localDateValue(offsetDays = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
 export default function App() {
+  const queryClient = useQueryClient();
+  const isRestoring = useIsRestoring();
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [lists, setLists] = useState<ApiList[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [offline, setOffline] = useState(() => !navigator.onLine);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const {
+    needRefresh: [needRefresh, setNeedRefresh],
+    offlineReady: [offlineReady, setOfflineReady],
+    updateServiceWorker,
+  } = useRegisterSW();
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setOffline(false);
+      setReloadKey((value) => value + 1);
+    };
+    const handleOffline = () => setOffline(true);
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener("beforeinstallprompt", handleInstallPrompt);
+
+    return () => window.removeEventListener("beforeinstallprompt", handleInstallPrompt);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -94,33 +364,63 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!account || !apiBaseUrl) {
+    if (!account || !apiBaseUrl || isRestoring) {
       return;
     }
 
+    const accountKey = account.homeAccountId;
+    const keys = cacheKeys(accountKey);
+    const cachedMe = queryClient.getQueryData<MeResponse>(keys.me);
+    const cachedLists = queryClient.getQueryData<ApiList[]>(keys.lists) ?? [];
     let active = true;
 
+    if (offline) {
+      if (cachedMe) {
+        setMe(cachedMe);
+        setToken(null);
+        setLists(sortLists(cachedLists));
+        setLastSyncedAt(readLastSynced(accountKey));
+        setError(null);
+      } else {
+        setError("No saved data is available offline. Reconnect and try again.");
+      }
+
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+    setError(null);
+
     getApiToken(account)
-      .then(async (token) => {
-        const response = await fetch(`${apiBaseUrl}/api/v1/me`, {
-          headers: { Authorization: `Bearer ${token}` },
+      .then(async (accessToken) => {
+        const meResponse = await fetch(`${apiBaseUrl}/api/v1/me`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
         });
 
-        if (!response.ok) {
+        if (!meResponse.ok) {
           throw new Error("me_failed");
         }
 
-        const body = (await response.json()) as MeResponse;
+        const meBody = (await meResponse.json()) as MeResponse;
+        const nextLists = sortLists(await fetchLists(accessToken));
 
         if (active) {
-          setMe(body);
-          setError(null);
+          const now = new Date().toISOString();
+
+          setToken(accessToken);
+          setMe(meBody);
+          setLists(nextLists);
+          queryClient.setQueryData(keys.me, meBody);
+          queryClient.setQueryData(keys.lists, nextLists);
+          writeLastSynced(accountKey, now);
+          setLastSyncedAt(now);
+          setOffline(false);
         }
       })
       .catch(() => {
         if (active) {
-          setError("We could not load your account.");
+          setError("We could not load your lists.");
         }
       })
       .finally(() => {
@@ -132,98 +432,3010 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [account]);
+  }, [account, isRestoring, offline, queryClient, reloadKey]);
 
-  const consent =
-    account?.tenantId && error ? adminConsentUrl(account.tenantId) : null;
+  const consent = account?.tenantId && error ? adminConsentUrl(account.tenantId) : null;
 
   async function handleSignOut() {
+    await clearPersistedCache();
+
     if (account) {
       await signOut(account);
     }
 
     setAccount(null);
     setMe(null);
+    setToken(null);
+    setLists([]);
+    setLastSyncedAt(null);
   }
 
-  return (
-    <Shell>
-      <p className="text-xs font-semibold uppercase tracking-[0.09em] text-[#797775]">Taskline</p>
-      <h1 className="mt-2 text-3xl font-semibold tracking-tight">ToDo</h1>
+  const updateLists: Dispatch<SetStateAction<ApiList[]>> = (action) => {
+    setLists((current) => {
+      const next = typeof action === "function" ? action(current) : action;
 
-      {!isAuthConfigured ? (
-        <p className="mt-4 text-sm text-[#797775]">
+      if (account) {
+        queryClient.setQueryData(cacheKeys(account.homeAccountId).lists, next);
+      }
+
+      return next;
+    });
+  };
+
+  function markSynced() {
+    if (!account) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    writeLastSynced(account.homeAccountId, now);
+    setLastSyncedAt(now);
+  }
+
+  async function installApp() {
+    if (!installPrompt) {
+      return;
+    }
+
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+
+    if (choice.outcome === "accepted") {
+      setInstallPrompt(null);
+    }
+  }
+
+  if (!isAuthConfigured) {
+    return (
+      <Shell>
+        <p className="text-xs font-semibold uppercase tracking-[0.09em] text-[#797775] dark:text-[#c8c6c4]">
+          ToDo
+        </p>
+        <p className="mt-4 text-sm text-[#797775] dark:text-[#c8c6c4]">
           Microsoft sign-in is not configured for this environment.
         </p>
-      ) : loading && !account ? (
-        <p className="mt-4 text-sm text-[#797775]">Checking your Microsoft account…</p>
-      ) : !account ? (
-        <>
-          <p className="mt-4 text-sm text-[#797775]">
-            Sign in with your Microsoft account to continue.
-          </p>
-          <button
-            className="mt-6 min-h-11 w-full rounded-sm bg-[#2564cf] px-4 text-sm font-semibold text-white hover:bg-[#1d4f9f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2564cf]"
-            onClick={() => {
-              signIn().catch((authError) => {
-                if (import.meta.env.DEV) {
-                  console.error("Microsoft sign-in failed to start", authError);
-                }
+      </Shell>
+    );
+  }
 
-                setError(
-                  formatAuthError(authError, "Microsoft sign-in could not be started."),
-                );
-              });
-            }}
+  if (loading && !account) {
+    return (
+      <Shell>
+        <p className="text-sm text-[#797775] dark:text-[#c8c6c4]">
+          Checking your Microsoft account…
+        </p>
+      </Shell>
+    );
+  }
+
+  if (!account) {
+    return (
+      <Shell>
+        <p className="text-xs font-semibold uppercase tracking-[0.09em] text-[#797775] dark:text-[#c8c6c4]">
+          ToDo
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">Welcome back</h1>
+        <p className="mt-4 text-sm text-[#797775] dark:text-[#c8c6c4]">
+          Sign in with your Microsoft account to keep your lists in one place.
+        </p>
+        <button
+          className="mt-6 min-h-11 w-full rounded-sm bg-[#2564cf] px-4 text-sm font-semibold text-white hover:bg-[#1d4f9f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2564cf]"
+          onClick={() => {
+            signIn().catch((authError) => {
+              if (import.meta.env.DEV) {
+                console.error("Microsoft sign-in failed to start", authError);
+              }
+
+              setError(formatAuthError(authError, "Microsoft sign-in could not be started."));
+            });
+          }}
+        >
+          Continue with Microsoft
+        </button>
+        {error && <p className="mt-4 text-sm text-[#a65349]">{error}</p>}
+      </Shell>
+    );
+  }
+
+  if (loading && !me) {
+    return (
+      <Shell>
+        <p className="flex items-center gap-2 text-sm text-[#797775] dark:text-[#c8c6c4]">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          Loading your lists…
+        </p>
+      </Shell>
+    );
+  }
+
+  if (!me || (!token && !offline)) {
+    return (
+      <Shell>
+        <p className="text-sm text-[#a65349]">{error ?? "We could not load your account."}</p>
+        {consent && (
+          <p className="mt-4 text-sm text-[#797775] dark:text-[#c8c6c4]">
+            Your organization may need to approve ToDo first.{" "}
+            <a className="font-semibold text-[#2564cf] underline" href={consent}>
+              Request admin approval
+            </a>
+            .
+          </p>
+        )}
+        <div className="mt-6 flex gap-3">
+          <button
+            className="min-h-11 flex-1 rounded-sm bg-[#2564cf] px-3 text-sm font-semibold text-white hover:bg-[#1d4f9f]"
+            onClick={() => setReloadKey((value) => value + 1)}
           >
-            Continue with Microsoft
+            Try again
           </button>
-          {error && <p className="mt-4 text-sm text-[#a65349]">{error}</p>}
-        </>
-      ) : (
-        <>
-          <p className="mt-4 text-sm text-[#797775]">
-            Signed in as{" "}
-            <strong className="font-semibold text-[#323130]">
-              {me?.user.displayName ?? account.name ?? "your Microsoft account"}
-            </strong>
-            {me?.user.email ? ` (${me.user.email})` : ""}.
-          </p>
-
-          {loading ? (
-            <p className="mt-4 text-sm text-[#797775]">Loading your account…</p>
-          ) : error ? (
-            <p className="mt-4 text-sm text-[#a65349]">{error}</p>
-          ) : (
-            <p className="mt-4 text-sm text-[#797775]">
-              Your lists arrive in the next sprint. Your timezone is set to{" "}
-              <strong className="font-semibold text-[#323130]">
-                {me?.settings.timeZone ?? "UTC"}
-              </strong>
-              .
-            </p>
-          )}
-
-          {consent && (
-            <p className="mt-4 text-sm text-[#797775]">
-              Your organization may need to approve ToDo first.{" "}
-              <a className="font-semibold text-[#2564cf] underline" href={consent}>
-                Request admin approval
-              </a>
-              .
-            </p>
-          )}
-
           <button
-            className="mt-6 min-h-11 w-full rounded-sm border border-[#d2d0ce] px-4 text-sm font-semibold text-[#323130] hover:bg-[#f3f2f1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2564cf]"
+            className="min-h-11 flex-1 rounded-sm border border-[#d2d0ce] px-3 text-sm font-semibold hover:bg-[#f3f2f1] dark:border-[#484644] dark:hover:bg-[#323130]"
             onClick={() => {
               handleSignOut().catch(() => setError("Sign-out could not be completed."));
             }}
           >
             Sign out
           </button>
+        </div>
+      </Shell>
+    );
+  }
+
+  const accountKey = account.homeAccountId;
+
+  return (
+    <>
+      <Workspace
+        account={account}
+        me={me}
+        token={token ?? ""}
+        lists={lists}
+        setLists={updateLists}
+        accountKey={accountKey}
+        offline={offline}
+        lastSyncedAt={lastSyncedAt}
+        onSynced={markSynced}
+        installAvailable={Boolean(installPrompt)}
+        onInstall={() => {
+          installApp().catch(() => {
+            // The install prompt can be dismissed by the browser.
+          });
+        }}
+        onSignOut={() => {
+          handleSignOut().catch(() => setError("Sign-out could not be completed."));
+        }}
+      />
+
+      {needRefresh && (
+        <PwaBanner
+          message="A new version of ToDo is available."
+          actionLabel="Reload"
+          onAction={() => {
+            void updateServiceWorker(true);
+          }}
+          onDismiss={() => setNeedRefresh(false)}
+        />
+      )}
+
+      {offlineReady && (
+        <PwaBanner
+          message="ToDo is ready to open offline."
+          actionLabel="Dismiss"
+          onAction={() => setOfflineReady(false)}
+          onDismiss={() => setOfflineReady(false)}
+        />
+      )}
+    </>
+  );
+}
+
+type WorkspaceProps = {
+  account: AccountInfo;
+  me: MeResponse;
+  token: string;
+  lists: ApiList[];
+  setLists: Dispatch<SetStateAction<ApiList[]>>;
+  accountKey: string;
+  offline: boolean;
+  lastSyncedAt: string | null;
+  onSynced: () => void;
+  installAvailable: boolean;
+  onInstall: () => void;
+  onSignOut: () => void;
+};
+
+function Workspace({
+  account,
+  me,
+  token,
+  lists,
+  setLists,
+  accountKey,
+  offline,
+  lastSyncedAt,
+  onSynced,
+  installAvailable,
+  onInstall,
+  onSignOut,
+}: WorkspaceProps) {
+  const queryClient = useQueryClient();
+  const [selectedId, setSelectedId] = useState<string | null>(
+    me.settings.defaultListId ?? lists[0]?.id ?? null,
+  );
+  const [activeView, setActiveView] = useState<SmartView | null>(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    return smartViews.some((entry) => entry.id === view) ? (view as SmartView) : null;
+  });
+  const [focusNewTask, setFocusNewTask] = useState(
+    () => new URLSearchParams(window.location.search).get("newTask") === "1",
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [dialog, setDialog] = useState<DialogState>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ApiList | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [focusListNameId, setFocusListNameId] = useState<string | null>(null);
+  const [tasks, setTasksState] = useState<ApiTask[]>([]);
+  const [tasksHydrated, setTasksHydrated] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [newTask, setNewTask] = useState("");
+  const [addingTask, setAddingTask] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(true);
+  const [taskToDelete, setTaskToDelete] = useState<ApiTask | null>(null);
+  const [taskBusy, setTaskBusy] = useState(false);
+  const [taskDraggingId, setTaskDraggingId] = useState<string | null>(null);
+  const [taskDragOverId, setTaskDragOverId] = useState<string | null>(null);
+  const [viewGroups, setViewGroups] = useState<ViewGroupState[]>([]);
+  const [viewNextCursor, setViewNextCursor] = useState<string | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [myDayTaskIds, setMyDayTaskIds] = useState<Set<string>>(() => new Set());
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchState, setSearchState] = useState<SearchState>("all");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
+
+  const selected = lists.find((list) => list.id === selectedId) ?? null;
+  const defaultList = lists.find((list) => list.isDefault) ?? null;
+  const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
+  const canWrite = Boolean(
+    selected && !activeView && !offline && selected.role !== "viewer",
+  );
+  const selectedTaskCanWrite = selectedTask
+    ? !offline &&
+      (selectedTask.listRole ? selectedTask.listRole !== "viewer" : canWrite)
+    : false;
+
+  function setTasks(action: SetStateAction<ApiTask[]>) {
+    setTasksState((current) => {
+      const next = typeof action === "function" ? action(current) : action;
+
+      if (tasksHydrated && selectedId && !activeView) {
+        queryClient.setQueryData(cacheKeys(accountKey).tasks(selectedId), next);
+      }
+
+      return next;
+    });
+  }
+  const openTasks = tasks.filter((task) => !task.completedAt);
+  const completedTasks = tasks.filter((task) => task.completedAt);
+  const activeViewLabel = smartViews.find((view) => view.id === activeView)?.label;
+  const viewTaskById = new Map(tasks.map((task) => [task.id, task]));
+  const viewEmptyTitle =
+    activeView === "my-day"
+      ? "Your day is clear"
+      : activeView === "planned"
+        ? "Nothing planned"
+        : activeView === "important"
+          ? "Nothing important"
+          : activeView === "completed"
+            ? "Nothing completed yet"
+            : "No open tasks";
+  const viewEmptyBody =
+    activeView === "my-day"
+      ? "Add tasks to My Day to plan what comes next."
+      : activeView === "planned"
+        ? "Tasks with due dates will appear here."
+        : activeView === "important"
+          ? "Star a task to mark it important."
+          : activeView === "completed"
+            ? "Completed tasks will appear here."
+            : "Create a task in a list to see it here.";
+
+  useEffect(() => {
+    if (activeView || searchOpen) {
+      return;
+    }
+
+    if (selectedId && lists.some((list) => list.id === selectedId)) {
+      return;
+    }
+
+    const fallback =
+      lists.find((list) => list.id === me.settings.defaultListId) ?? lists[0] ?? null;
+    setSelectedId(fallback?.id ?? null);
+  }, [activeView, lists, me.settings.defaultListId, searchOpen, selectedId]);
+
+  useEffect(() => {
+    if (activeView || searchOpen || !selectedId) {
+      setTasks([]);
+      setSelectedTaskId(null);
+      setTasksError(null);
+      setTasksLoading(false);
+      return;
+    }
+
+    const cacheKey = cacheKeys(accountKey).tasks(selectedId);
+
+    setTasksState([]);
+    setTasksHydrated(false);
+    setSelectedTaskId(null);
+    setTasksError(null);
+
+    if (offline) {
+      const cached = queryClient.getQueryData<ApiTask[]>(cacheKey);
+
+      setTasksState(cached ? sortTasks(cached) : []);
+      setTasksHydrated(true);
+      setTasksLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    setTasksLoading(true);
+
+    fetchTasks(token, selectedId, "all")
+      .then((next) => {
+        if (active) {
+          const sorted = sortTasks(next);
+
+          setTasksState(sorted);
+          setTasksHydrated(true);
+          queryClient.setQueryData(cacheKey, sorted);
+          onSynced();
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          const cached = queryClient.getQueryData<ApiTask[]>(cacheKey);
+
+          if (cached) {
+            setTasksState(sortTasks(cached));
+            setTasksHydrated(true);
+            setTasksError("Showing saved data. Reconnect to refresh.");
+          } else {
+            setTasksError(formatApiError(error));
+          }
+
+          if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+            purgeListCache(accountKey, selectedId);
+
+            if (error.status === 404) {
+              setLists((current) => current.filter((entry) => entry.id !== selectedId));
+              setSelectedId(null);
+            }
+          }
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setTasksLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [accountKey, activeView, offline, queryClient, searchOpen, selectedId, token]);
+
+  function applyViewResponse(
+    response: Awaited<ReturnType<typeof fetchView>>,
+    options: { append?: boolean; preserveSelection?: boolean } = {},
+  ) {
+    const flat = response.groups.flatMap((group) => group.tasks);
+
+    setTasks((current) => (options.append ? [...current, ...flat] : flat));
+    setViewGroups((current) => {
+      const next = options.append ? [...current] : [];
+
+      for (const group of response.groups) {
+        const existing = next.find((entry) => entry.key === group.key);
+
+        if (existing) {
+          existing.taskIds = [...existing.taskIds, ...group.tasks.map((task) => task.id)];
+        } else {
+          next.push({
+            key: group.key,
+            label: group.label,
+            taskIds: group.tasks.map((task) => task.id),
+          });
+        }
+      }
+
+      return next;
+    });
+    setViewNextCursor(response.nextCursor);
+
+    if (response.view === "my-day" && !options.append) {
+      setMyDayTaskIds(new Set(flat.map((task) => task.id)));
+    }
+
+    if (options.preserveSelection) {
+      const ids = new Set(flat.map((task) => task.id));
+      setSelectedTaskId((current) => (current && ids.has(current) ? current : null));
+    } else {
+      setSelectedTaskId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!activeView) {
+      setViewGroups([]);
+      setViewNextCursor(null);
+      setViewError(null);
+      setViewLoading(false);
+      return;
+    }
+
+    const cacheKey = cacheKeys(accountKey).view(activeView);
+
+    setTasksState([]);
+    setTasksHydrated(false);
+    setViewGroups([]);
+    setViewNextCursor(null);
+    setViewError(null);
+    setSelectedTaskId(null);
+
+    if (offline) {
+      const cached = queryClient.getQueryData<ViewResponse>(cacheKey);
+
+      if (cached) {
+        applyViewResponse(cached);
+      } else {
+        setViewError("No saved data is available for this view offline.");
+      }
+
+      setViewLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    setViewLoading(true);
+
+    fetchView(token, activeView)
+      .then((response) => {
+        if (active) {
+          applyViewResponse(response);
+          queryClient.setQueryData(cacheKey, response);
+          onSynced();
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          const cached = queryClient.getQueryData<ViewResponse>(cacheKey);
+
+          if (cached) {
+            applyViewResponse(cached);
+            setViewError("Showing saved data. Reconnect to refresh.");
+          } else {
+            setViewError(formatApiError(error));
+          }
+
+          if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+            void refreshLists();
+          }
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setViewLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [accountKey, activeView, offline, queryClient, token]);
+
+  useEffect(() => {
+    if (!searchOpen) {
+      setSearchResults([]);
+      setSearchNextCursor(null);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+
+    const query = searchQuery.trim();
+
+    if (query.length < 2) {
+      setSearchResults([]);
+      setSearchNextCursor(null);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchLoading(true);
+      setSearchError(null);
+
+      searchTasks(token, query, searchState)
+        .then((response) => {
+          if (active) {
+            setSearchResults(response.results);
+            setSearchNextCursor(response.nextCursor);
+          }
+        })
+        .catch((error) => {
+          if (active) {
+            setSearchError(formatApiError(error));
+          }
+        })
+        .finally(() => {
+          if (active) {
+            setSearchLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchOpen, searchQuery, searchState, token]);
+
+  async function loadMoreSearch() {
+    const query = searchQuery.trim();
+
+    if (!query || !searchNextCursor) {
+      return;
+    }
+
+    setSearchLoading(true);
+    try {
+      const response = await searchTasks(token, query, searchState, searchNextCursor);
+      setSearchResults((current) => [...current, ...response.results]);
+      setSearchNextCursor(response.nextCursor);
+    } catch (error) {
+      setSearchError(formatApiError(error));
+    } finally {
+      setSearchLoading(false);
+    }
+  }
+
+  async function refreshActiveView() {
+    if (!activeView) {
+      return;
+    }
+
+    try {
+      const response = await fetchView(token, activeView);
+
+      applyViewResponse(response, { preserveSelection: true });
+      queryClient.setQueryData(cacheKeys(accountKey).view(activeView), response);
+      onSynced();
+    } catch (error) {
+      setViewError(formatApiError(error));
+    }
+  }
+
+  async function loadMoreView() {
+    if (!activeView || !viewNextCursor) {
+      return;
+    }
+
+    setViewLoading(true);
+    try {
+      applyViewResponse(await fetchView(token, activeView, viewNextCursor), {
+        append: true,
+        preserveSelection: true,
+      });
+    } catch (error) {
+      setViewError(formatApiError(error));
+    } finally {
+      setViewLoading(false);
+    }
+  }
+
+  async function refreshLists() {
+    try {
+      setLists(sortLists(await fetchLists(token)));
+    } catch (error) {
+      setActionError(formatApiError(error));
+    }
+  }
+
+  async function refreshAfterConflict() {
+    try {
+      setLists(sortLists(await fetchLists(token)));
+    } catch {
+      // The banner already tells the user the list changed.
+    }
+  }
+
+  async function persistListUpdate(list: ApiList, update: ListUpdate) {
+    const updated = await updateList(token, list.id, update);
+
+    setLists((current) => {
+      const next = current.map((item) => {
+        if (item.id === updated.id) {
+          return updated;
+        }
+
+        if (update.isDefault === true && item.isDefault) {
+          return { ...item, isDefault: false };
+        }
+
+        return item;
+      });
+
+      return sortLists(next);
+    });
+
+    return updated;
+  }
+
+  async function createNewList() {
+    if (creating || offline) {
+      if (offline) {
+        setActionError("You're offline. Reconnect to create a list.");
+      }
+      return;
+    }
+
+    setCreating(true);
+    setActionError(null);
+
+    try {
+      const created = await createList(token, "Untitled list");
+
+      setLists((current) => sortLists([...current, created]));
+      setSearchOpen(false);
+      setActiveView(null);
+      setSelectedId(created.id);
+      setFocusListNameId(created.id);
+      setSidebarOpen(false);
+    } catch (error) {
+      setActionError(formatApiError(error));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function renameList(list: ApiList, name: string) {
+    if (offline) {
+      setActionError("You're offline. Reconnect to rename a list.");
+      throw new Error("offline");
+    }
+
+    try {
+      await persistListUpdate(list, { expectedVersion: list.version, name });
+      setFocusListNameId(null);
+    } catch (error) {
+      setActionError(formatApiError(error));
+      if (error instanceof ApiError && error.status === 409) {
+        await refreshAfterConflict();
+      }
+      throw error;
+    }
+  }
+
+  async function makeDefault(list: ApiList) {
+    if (offline) {
+      setActionError("You're offline. Reconnect to change the default list.");
+      return;
+    }
+
+    await persistListUpdate(list, { expectedVersion: list.version, isDefault: true });
+  }
+
+  async function removeList(list: ApiList) {
+    if (offline) {
+      setActionError("You're offline. Reconnect to delete a list.");
+      return;
+    }
+
+    setBusy(true);
+    setActionError(null);
+
+    try {
+      await deleteList(token, list.id);
+      setLists((current) => current.filter((item) => item.id !== list.id));
+      setDeleteTarget(null);
+      if (selectedId === list.id) {
+        setSelectedId(null);
+      }
+    } catch (error) {
+      setActionError(formatApiError(error));
+      if (error instanceof ApiError && error.status === 409) {
+        await refreshAfterConflict();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moveList(list: ApiList, target: ApiList) {
+    if (offline || list.id === target.id) {
+      return;
+    }
+
+    setActionError(null);
+
+    const sourceIndex = lists.findIndex((item) => item.id === list.id);
+    const targetIndex = lists.findIndex((item) => item.id === target.id);
+
+    if (sourceIndex < 0 || targetIndex < 0) {
+      return;
+    }
+
+    const remaining = lists.filter((item) => item.id !== list.id);
+    const targetInRemaining = remaining.findIndex((item) => item.id === target.id);
+    const insertionIndex =
+      sourceIndex < targetIndex ? targetInRemaining + 1 : targetInRemaining;
+    const reordered = [...remaining];
+    reordered.splice(insertionIndex, 0, list);
+
+    const updatedIndex = reordered.findIndex((item) => item.id === list.id);
+    const before = reordered[updatedIndex - 1]?.sortKey ?? null;
+    const after = reordered[updatedIndex + 1]?.sortKey ?? null;
+
+    try {
+      await persistListUpdate(list, {
+        expectedVersion: list.version,
+        sortKey: sortKeyBetween(before, after),
+      });
+    } catch (error) {
+      setActionError(formatApiError(error));
+      if (error instanceof ApiError && error.status === 409) {
+        await refreshAfterConflict();
+      }
+    }
+  }
+
+  function applyTask(updated: ApiTask) {
+    setTasks((current) =>
+      sortTasks(current.map((task) => (task.id === updated.id ? updated : task))),
+    );
+  }
+
+  function applyStep(taskId: string, updated: ApiStep) {
+    setTasks((current) =>
+      current.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              steps: sortSteps(
+                task.steps.map((step) => (step.id === updated.id ? updated : step)),
+              ),
+            }
+          : task,
+      ),
+    );
+  }
+
+  async function refreshTasks() {
+    if (!selectedId) {
+      return;
+    }
+
+    try {
+      const next = await fetchTasks(token, selectedId, "all");
+      setTasks(sortTasks(next));
+      setSelectedTaskId((current) =>
+        current && next.some((task) => task.id === current) ? current : null,
+      );
+    } catch {
+      // The visible error already describes the conflict.
+    }
+  }
+
+  function handleTaskError(error: unknown) {
+    setTasksError(formatApiError(error));
+
+    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+      if (selectedId) {
+        purgeListCache(accountKey, selectedId);
+      }
+    }
+
+    if (error instanceof ApiError && error.status === 409) {
+      void refreshTasks();
+    }
+  }
+
+  async function patchTask(task: ApiTask, update: Omit<TaskUpdate, "expectedVersion">) {
+    try {
+      const updated = await updateTask(token, task.id, {
+        expectedVersion: task.version,
+        ...update,
+      });
+      applyTask(updated);
+      if (activeView) {
+        void refreshActiveView();
+      }
+      return updated;
+    } catch (error) {
+      handleTaskError(error);
+      throw error;
+    }
+  }
+
+  async function toggleTaskComplete(task: ApiTask) {
+    try {
+      const updated = await completeTask(
+        token,
+        task.id,
+        task.version,
+        !task.completedAt,
+      );
+      applyTask(updated);
+      if (!updated.completedAt) {
+        setCompletedOpen(true);
+      }
+      if (activeView) {
+        void refreshActiveView();
+      }
+    } catch (error) {
+      handleTaskError(error);
+    }
+  }
+
+  async function toggleTaskImportant(task: ApiTask) {
+    try {
+      await patchTask(task, {
+        importance: task.importance === "high" ? "normal" : "high",
+      });
+    } catch {
+      // The error banner is set by patchTask.
+    }
+  }
+
+  async function toggleMyDay(task: ApiTask) {
+    if (offline) {
+      setTasksError("You're offline. My Day changes need a connection.");
+      return;
+    }
+
+    const inMyDay = myDayTaskIds.has(task.id);
+
+    try {
+      if (inMyDay) {
+        await removeFromMyDay(token, task.id);
+      } else {
+        await addToMyDay(token, task.id);
+      }
+
+      setMyDayTaskIds((current) => {
+        const next = new Set(current);
+        if (inMyDay) {
+          next.delete(task.id);
+        } else {
+          next.add(task.id);
+        }
+        return next;
+      });
+
+      if (activeView === "my-day") {
+        await refreshActiveView();
+      }
+    } catch (error) {
+      handleTaskError(error);
+    }
+  }
+
+  async function addTask(event: FormEvent) {
+    event.preventDefault();
+
+    const title = newTask.trim();
+
+    if (!title || !selected || !canWrite || offline) {
+      return;
+    }
+
+    setAddingTask(true);
+    setTasksError(null);
+
+    try {
+      const created = await createTask(token, selected.id, { id: uuidv7(), title });
+      setTasks((current) => sortTasks([...current, created]));
+      setNewTask("");
+      setSelectedTaskId(created.id);
+    } catch (error) {
+      handleTaskError(error);
+    } finally {
+      setAddingTask(false);
+    }
+  }
+
+  async function removeTask(task: ApiTask) {
+    setTaskBusy(true);
+    setTasksError(null);
+
+    try {
+      await deleteTask(token, task.id);
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      setTaskToDelete(null);
+      if (selectedTaskId === task.id) {
+        setSelectedTaskId(null);
+      }
+      if (activeView) {
+        void refreshActiveView();
+      }
+    } catch (error) {
+      handleTaskError(error);
+    } finally {
+      setTaskBusy(false);
+    }
+  }
+
+  function openSearch() {
+    setSearchOpen(true);
+    setMembersOpen(false);
+    setActiveView(null);
+    setSelectedId(null);
+    setSelectedTaskId(null);
+    setMenuId(null);
+    setSidebarOpen(false);
+  }
+
+  async function reorderTasks(task: ApiTask, target: ApiTask) {
+    if (task.id === target.id || !canWrite) {
+      return;
+    }
+
+    const sourceIndex = tasks.findIndex((item) => item.id === task.id);
+    const targetIndex = tasks.findIndex((item) => item.id === target.id);
+
+    if (sourceIndex < 0 || targetIndex < 0) {
+      return;
+    }
+
+    const remaining = tasks.filter((item) => item.id !== task.id);
+    const targetInRemaining = remaining.findIndex((item) => item.id === target.id);
+    const insertionIndex =
+      sourceIndex < targetIndex ? targetInRemaining + 1 : targetInRemaining;
+    const reordered = [...remaining];
+    reordered.splice(insertionIndex, 0, task);
+    const updatedIndex = reordered.findIndex((item) => item.id === task.id);
+    const before = reordered[updatedIndex - 1]?.sortKey ?? null;
+    const after = reordered[updatedIndex + 1]?.sortKey ?? null;
+
+    try {
+      const updated = await reorderTask(
+        token,
+        task.id,
+        task.version,
+        sortKeyBetween(before, after),
+      );
+      applyTask(updated);
+    } catch (error) {
+      handleTaskError(error);
+    }
+  }
+
+  async function addStep(task: ApiTask, title: string) {
+    try {
+      const created = await createStep(token, task.id, title);
+      setTasks((current) =>
+        current.map((item) =>
+          item.id === task.id
+            ? { ...item, steps: sortSteps([...item.steps, created]) }
+            : item,
+        ),
+      );
+      return created;
+    } catch (error) {
+      handleTaskError(error);
+      throw error;
+    }
+  }
+
+  async function patchStep(
+    task: ApiTask,
+    step: ApiStep,
+    update: Omit<StepUpdate, "expectedVersion">,
+  ) {
+    try {
+      const updated = await updateStep(token, step.id, {
+        expectedVersion: step.version,
+        ...update,
+      });
+      applyStep(task.id, updated);
+      return updated;
+    } catch (error) {
+      handleTaskError(error);
+      throw error;
+    }
+  }
+
+  async function removeStep(task: ApiTask, step: ApiStep) {
+    try {
+      await deleteStep(token, step.id);
+      setTasks((current) =>
+        current.map((item) =>
+          item.id === task.id
+            ? { ...item, steps: item.steps.filter((entry) => entry.id !== step.id) }
+            : item,
+        ),
+      );
+    } catch (error) {
+      handleTaskError(error);
+    }
+  }
+
+  async function reorderSteps(task: ApiTask, step: ApiStep, target: ApiStep) {
+    if (step.id === target.id) {
+      return;
+    }
+
+    const sourceIndex = task.steps.findIndex((item) => item.id === step.id);
+    const targetIndex = task.steps.findIndex((item) => item.id === target.id);
+
+    if (sourceIndex < 0 || targetIndex < 0) {
+      return;
+    }
+
+    const remaining = task.steps.filter((item) => item.id !== step.id);
+    const targetInRemaining = remaining.findIndex((item) => item.id === target.id);
+    const insertionIndex =
+      sourceIndex < targetIndex ? targetInRemaining + 1 : targetInRemaining;
+    const reordered = [...remaining];
+    reordered.splice(insertionIndex, 0, step);
+    const updatedIndex = reordered.findIndex((item) => item.id === step.id);
+    const before = reordered[updatedIndex - 1]?.sortKey ?? null;
+    const after = reordered[updatedIndex + 1]?.sortKey ?? null;
+
+    try {
+      await patchStep(task, step, { sortKey: sortKeyBetween(before, after) });
+    } catch {
+      // The error banner is set by patchStep.
+    }
+  }
+
+  return (
+    <main
+      className={`grid h-dvh grid-cols-[280px_minmax(420px,1fr)] overflow-hidden bg-[#f3f2f1] text-[#323130] max-[1100px]:grid-cols-[230px_minmax(400px,1fr)] max-md:block dark:bg-[#1b1a19] dark:text-[#f3f2f1] ${
+        selectedTask ? "min-[1101px]:grid-cols-[280px_minmax(420px,1fr)_450px]" : ""
+      }`}
+    >
+      {sidebarOpen && (
+        <button
+          className="fixed inset-0 z-30 bg-[#1b1f1b]/30 backdrop-blur-[2px] md:hidden"
+          aria-label="Close navigation"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`relative z-40 flex h-full min-h-0 flex-col border-r border-[#e1dfdd] bg-[#f7f7f7] px-3 pb-3 pt-[18px] max-md:fixed max-md:inset-0 max-md:w-full max-md:border-r-0 max-md:pt-12 max-md:transition-transform max-md:duration-200 ${
+          sidebarOpen ? "max-md:translate-x-0" : "max-md:-translate-x-full"
+        } dark:border-[#3b3a39] dark:bg-[#202020]`}
+      >
+        <div className="flex items-center gap-1">
+          <button
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm p-2 text-left hover:bg-[#edebe9] dark:hover:bg-[#323130]"
+            onClick={() => setSidebarOpen(false)}
+            title={account.name ?? me.user.displayName}
+          >
+            <span className="grid size-[34px] flex-none place-items-center rounded-full bg-[#7671a7] text-[11px] font-bold text-white">
+              {initials(me.user.displayName)}
+            </span>
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate text-[20px] font-semibold leading-tight">
+                {me.user.displayName}
+              </strong>
+              {me.user.email && (
+                <small className="block truncate text-[10px] text-[#797775] dark:text-[#a19f9d]">
+                  {me.user.email}
+                </small>
+              )}
+            </span>
+          </button>
+          <button
+            className={`grid size-9 place-items-center rounded-sm hover:bg-[#e5efff] hover:text-[#2564cf] dark:hover:bg-[#263b5e] ${
+              searchOpen
+                ? "text-[#2564cf] dark:text-[#69a7ff]"
+                : "text-[#605e5c] dark:text-[#c8c6c4]"
+            }`}
+            onClick={openSearch}
+            disabled={offline}
+            aria-label="Search tasks"
+            title="Search tasks"
+          >
+            <SearchIcon className="size-[18px]" aria-hidden="true" />
+          </button>
+          <button
+            className="grid size-9 place-items-center rounded-sm text-[#605e5c] hover:bg-[#e5efff] hover:text-[#2564cf] dark:text-[#c8c6c4] dark:hover:bg-[#263b5e]"
+            onClick={onSignOut}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <LogOut className="size-[18px]" aria-hidden="true" />
+          </button>
+          <button
+            className="grid size-9 place-items-center rounded-sm text-[#605e5c] hover:bg-[#e5efff] hover:text-[#2564cf] md:hidden dark:text-[#c8c6c4]"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close lists"
+          >
+            <X className="size-[18px]" aria-hidden="true" />
+          </button>
+        </div>
+
+        <nav
+          className="mt-4 border-b border-[#e1dfdd] pb-3 dark:border-[#3b3a39]"
+          aria-label="Smart views"
+        >
+          {smartViews.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-sm px-2.5 text-left text-sm ${
+                activeView === id
+                  ? "bg-[#e5efff] font-semibold text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]"
+                  : "text-[#5d625c] hover:bg-[#edebe9] hover:text-[#323130] dark:text-[#d2d0ce] dark:hover:bg-[#323130] dark:hover:text-white"
+              }`}
+              onClick={() => {
+                setSearchOpen(false);
+                setActiveView(id);
+                setSelectedId(null);
+                setMembersOpen(false);
+                setSelectedTaskId(null);
+                setMenuId(null);
+                setSidebarOpen(false);
+              }}
+              aria-current={activeView === id ? "page" : undefined}
+            >
+              <Icon className="size-[17px] flex-none" aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="mt-4 flex items-center justify-between px-2.5">
+          <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#999c96]">
+            Lists
+          </p>
+          <span className="text-[10px] text-[#999c96]">{lists.length}</span>
+        </div>
+
+        <nav className="mt-1 min-h-0 flex-1 overflow-y-auto" aria-label="Lists">
+          {lists.map((list, index) => (
+            <ListNavItem
+              key={list.id}
+              list={list}
+              active={!activeView && selectedId === list.id}
+              isDefault={list.isDefault}
+              menuOpen={menuId === list.id}
+              dragging={draggingId === list.id}
+              dragOver={dragOverId === list.id}
+              canMoveUp={index > 0}
+              canMoveDown={index < lists.length - 1}
+              openMenuUp={index >= lists.length - 3}
+              readOnly={offline || list.role !== "owner"}
+              onSelect={() => {
+                setSearchOpen(false);
+                setActiveView(null);
+                setSelectedId(list.id);
+                setSelectedTaskId(null);
+                setMembersOpen(false);
+                setMenuId(null);
+                setSidebarOpen(false);
+              }}
+              onToggleMenu={() => setMenuId(menuId === list.id ? null : list.id)}
+              onCloseMenu={() => setMenuId(null)}
+              onRename={() => {
+                setMenuId(null);
+                setDialog({ kind: "rename", list });
+              }}
+              onSetDefault={() => {
+                setMenuId(null);
+                setActionError(null);
+                makeDefault(list).catch(async (error) => {
+                  setActionError(formatApiError(error));
+                  if (error instanceof ApiError && error.status === 409) {
+                    await refreshAfterConflict();
+                  }
+                });
+              }}
+              onMoveUp={() => {
+                const target = lists[index - 1];
+                setMenuId(null);
+                if (target) {
+                  void moveList(list, target);
+                }
+              }}
+              onMoveDown={() => {
+                const target = lists[index + 1];
+                setMenuId(null);
+                if (target) {
+                  void moveList(list, target);
+                }
+              }}
+              onDelete={() => {
+                setMenuId(null);
+                setDeleteTarget(list);
+              }}
+              onDragStart={() => setDraggingId(list.id)}
+              onDragOver={() => setDragOverId(list.id)}
+              onDrop={(sourceId) => {
+                const source = lists.find((item) => item.id === sourceId);
+                setDraggingId(null);
+                setDragOverId(null);
+                if (source) {
+                  void moveList(source, list);
+                }
+              }}
+              onDragEnd={() => {
+                setDraggingId(null);
+                setDragOverId(null);
+              }}
+            />
+          ))}
+
+          {!lists.length && (
+            <div className="px-2.5 py-5 text-xs leading-relaxed text-[#797775] dark:text-[#a19f9d]">
+              No lists yet. Create your first list to get started.
+            </div>
+          )}
+        </nav>
+
+        {installAvailable && (
+          <button
+            className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] dark:border-[#3b3a39] dark:text-[#69a7ff]"
+            onClick={onInstall}
+          >
+            <Download className="size-[18px]" aria-hidden="true" />
+            Install app
+          </button>
+        )}
+
+        <button
+          className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-wait disabled:opacity-60 dark:border-[#3b3a39] dark:text-[#69a7ff]"
+          onClick={() => {
+            void createNewList();
+          }}
+          disabled={creating || offline}
+        >
+          {creating ? (
+            <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
+          ) : (
+            <Plus className="size-[18px]" aria-hidden="true" />
+          )}
+          {creating ? "Creating…" : "New list"}
+        </button>
+      </aside>
+
+      <section className="task-pane relative flex h-dvh min-w-0 flex-col overflow-hidden max-md:h-dvh">
+        <header className="relative z-10 px-10 pb-5 pt-8 max-md:px-5 max-md:pt-3">
+          <div className="mb-3 flex items-center justify-between md:hidden">
+            <button
+              className="flex items-center gap-1 text-[20px] font-medium text-white"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open lists"
+            >
+              <span className="text-[26px] font-light leading-none" aria-hidden="true">
+                ‹
+              </span>
+              Lists
+            </button>
+            <span className="text-sm text-white/80">{lists.length}</span>
+          </div>
+          {searchOpen ? (
+            <>
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/70">
+                  Search
+                </p>
+                <button
+                  className="grid size-8 place-items-center rounded-sm text-white/80 hover:bg-white/15"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Close search"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+              <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                Search
+              </h1>
+              <div className="mt-3 flex items-center gap-2">
+                <div className="flex min-h-10 flex-1 items-center gap-2 rounded-sm bg-white/95 px-3 dark:bg-[#292929]">
+                  <SearchIcon className="size-4 flex-none text-[#797775]" aria-hidden="true" />
+                  <input
+                    className="min-w-0 flex-1 bg-transparent text-sm text-[#323130] placeholder:text-[#868a83] dark:text-[#f3f2f1]"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search tasks"
+                    aria-label="Search tasks"
+                    autoFocus
+                    maxLength={100}
+                  />
+                </div>
+                <select
+                  className="h-10 rounded-sm border border-white/30 bg-white/95 px-2 text-xs text-[#323130] dark:bg-[#292929] dark:text-[#f3f2f1]"
+                  value={searchState}
+                  onChange={(event) => setSearchState(event.target.value as SearchState)}
+                  aria-label="Filter search results"
+                >
+                  <option value="all">All</option>
+                  <option value="open">Open</option>
+                  <option value="completed">Completed</option>
+                </select>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/70">
+                {activeView ? "Smart view" : "Lists"}
+              </p>
+              {activeView ? (
+                <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                  {activeViewLabel}
+                </h1>
+              ) : selected ? (
+                selected.role === "owner" ? (
+                  <EditableListTitle
+                    key={selected.id}
+                    list={selected}
+                    shouldFocus={focusListNameId === selected.id}
+                    readOnly={offline}
+                    onFocusHandled={() => setFocusListNameId(null)}
+                    onSave={(name) => renameList(selected, name)}
+                  />
+                ) : (
+                  <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                    {selected.name}
+                  </h1>
+                )
+              ) : (
+                <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                  Your lists
+                </h1>
+              )}
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <p className="text-[13px] text-white/85">
+                  {activeView
+                    ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`
+                    : selected
+                      ? selected.isDefault
+                        ? "Default list"
+                        : selected.role === "owner"
+                          ? "Personal list"
+                          : `${selected.role === "editor" ? "Editor" : "Viewer"} access`
+                      : lists.length
+                        ? "Choose a list to get started"
+                        : "Create a list to get started"}
+                </p>
+                {selected && !activeView && !searchOpen && (
+                  <button
+                    className="flex min-h-8 flex-none items-center gap-1.5 rounded-sm bg-white/15 px-2.5 text-xs font-semibold text-white hover:bg-white/25 disabled:cursor-default disabled:opacity-50"
+                    onClick={() => setMembersOpen(true)}
+                    disabled={offline}
+                  >
+                    <Users className="size-4" aria-hidden="true" />
+                    Members
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </header>
+
+        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto px-10 pb-8 max-md:px-4">
+          {actionError && (
+            <div
+              className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
+              role="alert"
+            >
+              <span>{actionError}</span>
+              <button
+                className="grid size-5 flex-none place-items-center rounded-sm hover:bg-white/15"
+                onClick={() => setActionError(null)}
+                aria-label="Dismiss error"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {tasksError && (
+            <div
+              className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
+              role="alert"
+            >
+              <span>{tasksError}</span>
+              <button
+                className="grid size-5 flex-none place-items-center rounded-sm hover:bg-white/15"
+                onClick={() => setTasksError(null)}
+                aria-label="Dismiss task error"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {!searchOpen && viewError && (
+            <div
+              className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
+              role="alert"
+            >
+              <span>{viewError}</span>
+              <button
+                className="grid size-5 flex-none place-items-center rounded-sm hover:bg-white/15"
+                onClick={() => setViewError(null)}
+                aria-label="Dismiss view error"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {offline && (
+            <div className="mb-4 rounded-sm border border-[#e7c46a]/50 bg-[#fff4d6]/95 px-3 py-2.5 text-xs text-[#6b5200] shadow-sm dark:border-[#6b5a2a] dark:bg-[#3a321c]/95 dark:text-[#f3d98b]">
+              <strong className="font-semibold">Offline.</strong> Showing saved data from{" "}
+              {formatLastSynced(lastSyncedAt)}. Changes are disabled until you reconnect.
+            </div>
+          )}
+
+          {offline && selected && selected.role !== "owner" && (
+            <div className="mb-4 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2.5 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
+              This shared list is read-only while you are offline.
+            </div>
+          )}
+
+          {searchOpen && (
+            <div className="w-full">
+              {searchError && (
+                <div
+                  className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
+                  role="alert"
+                >
+                  <span>{searchError}</span>
+                  <button
+                    className="grid size-5 flex-none place-items-center rounded-sm hover:bg-white/15"
+                    onClick={() => setSearchError(null)}
+                    aria-label="Dismiss search error"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              {searchQuery.trim().length < 2 && (
+                <p className="mt-10 text-center text-sm text-white/75">
+                  Type at least two characters to search your lists.
+                </p>
+              )}
+
+              {searchQuery.trim().length >= 2 && searchLoading && searchResults.length === 0 && (
+                <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  Searching…
+                </p>
+              )}
+
+              {searchQuery.trim().length >= 2 &&
+                !searchLoading &&
+                !searchError &&
+                searchResults.length === 0 && (
+                  <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
+                    <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
+                      <SearchIcon className="size-7" aria-hidden="true" />
+                    </span>
+                    <h2 className="mt-4 text-[19px] font-semibold">No results</h2>
+                    <p className="mt-1 text-xs text-white/75">
+                      Try a different title or note.
+                    </p>
+                  </div>
+                )}
+
+              {searchResults.map((result) => (
+                <SearchResultRow key={result.id} result={result} />
+              ))}
+
+              {searchNextCursor && (
+                <button
+                  className="mx-auto mb-4 mt-3 block min-h-9 rounded-sm bg-white/95 px-4 text-xs font-semibold text-[#2564cf] shadow-sm disabled:opacity-60 dark:bg-[#292929] dark:text-[#69a7ff]"
+                  onClick={() => {
+                    void loadMoreSearch();
+                  }}
+                  disabled={searchLoading}
+                >
+                  {searchLoading ? "Loading…" : "Load more"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {!searchOpen && activeView && viewLoading && tasks.length === 0 && (
+            <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Loading {activeViewLabel?.toLowerCase()}…
+            </p>
+          )}
+
+          {!searchOpen && activeView && !viewLoading && !viewError && viewGroups.length === 0 && (
+            <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
+              <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
+                <ListChecks className="size-7" aria-hidden="true" />
+              </span>
+              <h2 className="mt-4 text-[19px] font-semibold">{viewEmptyTitle}</h2>
+              <p className="mt-1 text-xs text-white/75">{viewEmptyBody}</p>
+            </div>
+          )}
+
+          {!searchOpen && activeView &&
+            viewGroups.map((group) => (
+              <div key={group.key} className="mb-4">
+                <h2 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-[0.08em] text-white/75">
+                  {group.label}
+                </h2>
+                {group.taskIds.map((taskId) => {
+                  const task = viewTaskById.get(taskId);
+                  if (!task) {
+                    return null;
+                  }
+
+                  return (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      selected={selectedTaskId === task.id}
+                      canWrite={task.listRole ? task.listRole !== "viewer" : false}
+                      sortable={false}
+                      dragging={false}
+                      dragOver={false}
+                      onSelect={() => setSelectedTaskId(task.id)}
+                      onToggleComplete={() => {
+                        void toggleTaskComplete(task);
+                      }}
+                      onToggleImportant={() => {
+                        void toggleTaskImportant(task);
+                      }}
+                      onDragStart={() => {}}
+                      onDragOver={() => {}}
+                      onDrop={() => {}}
+                      onDragEnd={() => {}}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+
+          {!searchOpen && activeView === "completed" && viewNextCursor && (
+            <button
+              className="mx-auto mb-4 block min-h-9 rounded-sm bg-white/95 px-4 text-xs font-semibold text-[#2564cf] shadow-sm disabled:opacity-60 dark:bg-[#292929] dark:text-[#69a7ff]"
+              onClick={() => {
+                void loadMoreView();
+              }}
+              disabled={viewLoading}
+            >
+              {viewLoading ? "Loading…" : "Load more"}
+            </button>
+          )}
+
+          {!searchOpen && !selected && !activeView && (
+            <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
+              <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
+                <ListChecks className="size-7" aria-hidden="true" />
+              </span>
+              <h2 className="mt-4 text-[19px] font-semibold">
+                {lists.length ? "Pick a list" : "Create your first list"}
+              </h2>
+              <p className="mt-1 text-xs text-white/75">
+                {lists.length
+                  ? "Choose a list from the sidebar."
+                  : "Create your first list from the sidebar."}
+              </p>
+            </div>
+          )}
+
+          {!searchOpen && selected && tasksLoading && (
+            <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Loading tasks…
+            </p>
+          )}
+
+          {!searchOpen && selected && !tasksLoading && (
+            <div className="w-full">
+              {openTasks.map((task) => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  selected={selectedTaskId === task.id}
+                  canWrite={canWrite}
+                  dragging={taskDraggingId === task.id}
+                  dragOver={taskDragOverId === task.id}
+                  onSelect={() => setSelectedTaskId(task.id)}
+                  onToggleComplete={() => {
+                    void toggleTaskComplete(task);
+                  }}
+                  onToggleImportant={() => {
+                    void toggleTaskImportant(task);
+                  }}
+                  onDragStart={() => setTaskDraggingId(task.id)}
+                  onDragOver={() => setTaskDragOverId(task.id)}
+                  onDrop={(sourceId) => {
+                    const source = tasks.find((item) => item.id === sourceId);
+                    setTaskDraggingId(null);
+                    setTaskDragOverId(null);
+                    if (source) {
+                      void reorderTasks(source, task);
+                    }
+                  }}
+                  onDragEnd={() => {
+                    setTaskDraggingId(null);
+                    setTaskDragOverId(null);
+                  }}
+                />
+              ))}
+
+              {completedTasks.length > 0 && (
+                <div className="mt-4">
+                  <button
+                    className="mb-2 flex items-center gap-2 rounded-sm bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-[#323130] shadow-sm dark:bg-[#292929] dark:text-[#f3f2f1]"
+                    onClick={() => setCompletedOpen((value) => !value)}
+                    aria-expanded={completedOpen}
+                  >
+                    <span
+                      className={`text-[#797775] transition-transform ${
+                        completedOpen ? "rotate-90" : ""
+                      }`}
+                      aria-hidden="true"
+                    >
+                      ›
+                    </span>
+                    Completed
+                    <span className="rounded bg-[#eff0ed] px-1.5 text-[9px] text-[#92958f] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
+                      {completedTasks.length}
+                    </span>
+                  </button>
+
+                  {completedOpen &&
+                    completedTasks.map((task) => (
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        selected={selectedTaskId === task.id}
+                        canWrite={canWrite}
+                        dragging={taskDraggingId === task.id}
+                        dragOver={taskDragOverId === task.id}
+                        onSelect={() => setSelectedTaskId(task.id)}
+                        onToggleComplete={() => {
+                          void toggleTaskComplete(task);
+                        }}
+                        onToggleImportant={() => {
+                          void toggleTaskImportant(task);
+                        }}
+                        onDragStart={() => setTaskDraggingId(task.id)}
+                        onDragOver={() => setTaskDragOverId(task.id)}
+                        onDrop={(sourceId) => {
+                          const source = tasks.find((item) => item.id === sourceId);
+                          setTaskDraggingId(null);
+                          setTaskDragOverId(null);
+                          if (source) {
+                            void reorderTasks(source, task);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setTaskDraggingId(null);
+                          setTaskDragOverId(null);
+                        }}
+                      />
+                    ))}
+                </div>
+              )}
+
+              {defaultList && defaultList.id !== selected.id && (
+                <p className="mt-4 text-center text-xs text-white/80">
+                  Your default list is “{defaultList.name}”.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {selected && canWrite && !activeView && (
+          <form
+            className="relative z-10 mx-10 mb-5 flex min-h-[46px] items-center gap-2.5 rounded-sm bg-white/95 px-2.5 shadow-sm max-md:mx-3 max-md:mb-3 dark:bg-[#292929]"
+            onSubmit={addTask}
+          >
+            {addingTask ? (
+              <Loader2
+                className="size-5 flex-none animate-spin text-[#2564cf]"
+                aria-hidden="true"
+              />
+            ) : (
+              <Plus className="size-5 flex-none text-[#2564cf]" aria-hidden="true" />
+            )}
+            <input
+              className="min-w-0 flex-1 bg-transparent text-sm text-[#323130] placeholder:text-[#868a83] dark:text-[#f3f2f1]"
+              value={newTask}
+              onChange={(event) => setNewTask(event.target.value)}
+              onFocus={() => setFocusNewTask(false)}
+              placeholder="Add a task"
+              aria-label="New task title"
+              maxLength={1_000}
+              disabled={addingTask}
+              autoFocus={focusNewTask}
+            />
+          </form>
+        )}
+      </section>
+
+      {selectedTask && (
+        <TaskDetail
+          task={selectedTask}
+          listName={selectedTask.listName ?? selected?.name ?? activeViewLabel ?? "Tasks"}
+          canWrite={selectedTaskCanWrite}
+          myDay={myDayTaskIds.has(selectedTask.id)}
+          myDayDisabled={offline}
+          onClose={() => setSelectedTaskId(null)}
+          onPatch={async (update) => {
+            await patchTask(selectedTask, update);
+          }}
+          onToggleComplete={() => toggleTaskComplete(selectedTask)}
+          onToggleImportant={() => toggleTaskImportant(selectedTask)}
+          onToggleMyDay={() => toggleMyDay(selectedTask)}
+          onDelete={() => setTaskToDelete(selectedTask)}
+          onAddStep={(title) => addStep(selectedTask, title)}
+          onUpdateStep={(step, update) => patchStep(selectedTask, step, update)}
+          onDeleteStep={(step) => removeStep(selectedTask, step)}
+          onReorderStep={(step, target) => reorderSteps(selectedTask, step, target)}
+        />
+      )}
+
+      {dialog?.kind === "rename" && (
+        <ListNameDialog
+          title="Rename list"
+          submitLabel="Save"
+          initialValue={dialog.list.name}
+          onClose={() => setDialog(null)}
+          onSubmit={async (name) => {
+            await renameList(dialog.list, name);
+            setDialog(null);
+          }}
+        />
+      )}
+
+      {deleteTarget && (
+        <DeleteListDialog
+          list={deleteTarget}
+          busy={busy}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => removeList(deleteTarget)}
+        />
+      )}
+
+      {membersOpen && selected && (
+        <MembersDialog
+          list={selected}
+          token={token}
+          currentUserId={me.user.id}
+          onClose={() => setMembersOpen(false)}
+          onRefreshLists={refreshLists}
+          onLeft={() => {
+            setLists((current) => current.filter((entry) => entry.id !== selected.id));
+            setSelectedId(null);
+            setMembersOpen(false);
+          }}
+        />
+      )}
+
+      {taskToDelete && (
+        <DeleteTaskDialog
+          task={taskToDelete}
+          busy={taskBusy}
+          onClose={() => setTaskToDelete(null)}
+          onConfirm={() => removeTask(taskToDelete)}
+        />
+      )}
+    </main>
+  );
+}
+
+function EditableListTitle({
+  list,
+  shouldFocus,
+  readOnly,
+  onFocusHandled,
+  onSave,
+}: {
+  list: ApiList;
+  shouldFocus: boolean;
+  readOnly: boolean;
+  onFocusHandled: () => void;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState(list.name);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef(false);
+
+  useEffect(() => {
+    setValue(list.name);
+  }, [list.id, list.name]);
+
+  useEffect(() => {
+    if (!shouldFocus) {
+      return;
+    }
+
+    const input = inputRef.current;
+
+    if (input) {
+      input.focus();
+      input.select();
+    }
+
+    onFocusHandled();
+  }, [shouldFocus, onFocusHandled]);
+
+  async function commit() {
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      setValue(list.name);
+      return;
+    }
+
+    const name = value.trim();
+
+    if (!name) {
+      setValue(list.name);
+      return;
+    }
+
+    if (name === list.name) {
+      setValue(list.name);
+      return;
+    }
+
+    try {
+      await onSave(name);
+    } catch {
+      setValue(list.name);
+    }
+  }
+
+  return (
+    <input
+      ref={inputRef}
+      className="mt-1 w-full min-w-0 rounded-sm border-0 bg-transparent px-0 py-0 text-2xl font-semibold text-white drop-shadow-sm focus:bg-white/10 focus:px-1 focus:py-0.5 max-md:text-[34px]"
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={() => {
+        void commit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          cancelRef.current = true;
+          event.currentTarget.blur();
+        }
+      }}
+      maxLength={200}
+      readOnly={readOnly}
+      aria-label="List name"
+      spellCheck={false}
+    />
+  );
+}
+
+type TaskRowProps = {
+  task: ApiTask;
+  selected: boolean;
+  canWrite: boolean;
+  sortable?: boolean;
+  dragging: boolean;
+  dragOver: boolean;
+  onSelect: () => void;
+  onToggleComplete: () => void;
+  onToggleImportant: () => void;
+  onDragStart: () => void;
+  onDragOver: () => void;
+  onDrop: (sourceId: string) => void;
+  onDragEnd: () => void;
+};
+
+function TaskRow({
+  task,
+  selected,
+  canWrite,
+  sortable = true,
+  dragging,
+  dragOver,
+  onSelect,
+  onToggleComplete,
+  onToggleImportant,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: TaskRowProps) {
+  const completed = Boolean(task.completedAt);
+  const completedSteps = task.steps.filter((step) => step.isCompleted).length;
+  const important = task.importance === "high";
+  const overdue = isOverdue(task.dueAt, completed);
+
+  return (
+    <article
+      className={`group relative mt-0.5 flex min-h-[50px] cursor-pointer items-center gap-3 rounded-sm border border-transparent bg-white px-2.5 py-1.5 shadow-sm transition dark:bg-[#292929] ${
+        selected
+          ? "bg-[#eff6fc] shadow-[inset_3px_0_#2564cf,0_1px_3px_rgb(0_0_0/14%)] dark:bg-[#253b5c]"
+          : "hover:bg-[#f8f8f8] dark:hover:bg-[#323130]"
+      } ${dragging ? "opacity-50" : ""} ${dragOver ? "ring-2 ring-[#2564cf]/40" : ""}`}
+      draggable={canWrite && sortable}
+      onDragStart={(event) => {
+        if (!canWrite || !sortable) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", task.id);
+        onDragStart();
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        onDragOver();
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        onDrop(event.dataTransfer.getData("text/plain"));
+      }}
+      onDragEnd={onDragEnd}
+      onClick={onSelect}
+    >
+      <button
+        className={`grid size-[21px] flex-none place-items-center rounded-full border-[1.5px] ${
+          completed
+            ? "border-[#2564cf] bg-[#2564cf] text-white"
+            : "border-[#9da19b] text-transparent hover:border-[#2564cf]"
+        } disabled:cursor-default`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleComplete();
+        }}
+        disabled={!canWrite}
+        aria-label={completed ? "Mark incomplete" : "Mark complete"}
+      >
+        {completed && <Check className="size-3.5" aria-hidden="true" />}
+      </button>
+
+      <div className="min-w-0 flex-1">
+        <strong
+          className={`block truncate text-[16px] font-semibold ${
+            completed
+              ? "text-[#9a9d97] line-through dark:text-[#a19f9d]"
+              : "text-[#343733] dark:text-[#f3f2f1]"
+          }`}
+        >
+          {task.title}
+        </strong>
+        {(task.dueAt || task.steps.length > 0) && (
+          <div className="mt-1 flex items-center gap-2 text-[10px] text-[#949790] dark:text-[#b3b0ad]">
+            {task.dueAt && (
+              <span
+                className={`flex items-center gap-1 ${
+                  overdue ? "text-[#b06152]" : ""
+                }`}
+              >
+                <Calendar className="size-3" aria-hidden="true" />
+                {formatDueDate(task.dueAt)}
+              </span>
+            )}
+            {task.steps.length > 0 && (
+              <span>
+                {completedSteps} of {task.steps.length}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <button
+        className={`grid size-8 flex-none place-items-center rounded-md ${
+          important
+            ? "text-[#ad8133]"
+            : "text-[#b1b3ae] hover:bg-[#f5f1e6] hover:text-[#9a7b38]"
+        } disabled:cursor-default`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleImportant();
+        }}
+        disabled={!canWrite}
+        aria-label={important ? "Remove importance" : "Mark important"}
+      >
+        <Star className="size-[18px]" fill={important ? "currentColor" : "none"} aria-hidden="true" />
+      </button>
+
+      {canWrite && sortable && (
+        <GripVertical
+          className="size-4 flex-none cursor-grab text-[#b1b3ae] opacity-0 group-hover:opacity-100"
+          aria-hidden="true"
+        />
+      )}
+    </article>
+  );
+}
+
+function SearchResultRow({ result }: { result: SearchResult }) {
+  const completed = Boolean(result.completedAt);
+
+  return (
+    <article className="mb-1.5 rounded-sm border border-transparent bg-white p-3 shadow-sm dark:bg-[#292929]">
+      <div className="flex items-start justify-between gap-3">
+        <strong
+          className={`min-w-0 flex-1 truncate text-sm font-semibold ${
+            completed
+              ? "text-[#9a9d97] line-through dark:text-[#a19f9d]"
+              : "text-[#343733] dark:text-[#f3f2f1]"
+          }`}
+        >
+          {result.title}
+        </strong>
+        {result.importance === "high" && (
+          <Star className="size-4 flex-none text-[#ad8133]" fill="currentColor" aria-hidden="true" />
+        )}
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[11px] text-[#797775] dark:text-[#b3b0ad]">
+        <span className="font-semibold text-[#2564cf] dark:text-[#69a7ff]">
+          {result.listName}
+        </span>
+        {result.dueAt && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="flex items-center gap-1">
+              <Calendar className="size-3" aria-hidden="true" />
+              {formatDueDate(result.dueAt)}
+            </span>
+          </>
+        )}
+        {completed && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>Completed</span>
+          </>
+        )}
+      </div>
+      <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[#797775] dark:text-[#c8c6c4]">
+        {result.snippet}
+      </p>
+    </article>
+  );
+}
+
+type TaskDetailProps = {
+  task: ApiTask;
+  listName: string;
+  canWrite: boolean;
+  myDay: boolean;
+  myDayDisabled: boolean;
+  onClose: () => void;
+  onPatch: (update: Omit<TaskUpdate, "expectedVersion">) => Promise<void>;
+  onToggleComplete: () => Promise<void>;
+  onToggleImportant: () => Promise<void>;
+  onToggleMyDay: () => Promise<void>;
+  onDelete: () => void;
+  onAddStep: (title: string) => Promise<ApiStep>;
+  onUpdateStep: (
+    step: ApiStep,
+    update: Omit<StepUpdate, "expectedVersion">,
+  ) => Promise<ApiStep>;
+  onDeleteStep: (step: ApiStep) => Promise<void>;
+  onReorderStep: (step: ApiStep, target: ApiStep) => Promise<void>;
+};
+
+function TaskDetail({
+  task,
+  listName,
+  canWrite,
+  myDay,
+  myDayDisabled,
+  onClose,
+  onPatch,
+  onToggleComplete,
+  onToggleImportant,
+  onToggleMyDay,
+  onDelete,
+  onAddStep,
+  onUpdateStep,
+  onDeleteStep,
+  onReorderStep,
+}: TaskDetailProps) {
+  const [title, setTitle] = useState(task.title);
+  const [notes, setNotes] = useState(task.notes);
+  const [dueDate, setDueDate] = useState(task.dueAt?.slice(0, 10) ?? "");
+  const [dueMenuOpen, setDueMenuOpen] = useState(false);
+  const [pickingDate, setPickingDate] = useState(false);
+  const [newStep, setNewStep] = useState("");
+  const [busy, setBusy] = useState(false);
+  const dateInputRef = useRef<HTMLInputElement>(null);
+  const completed = Boolean(task.completedAt);
+  const important = task.importance === "high";
+
+  useEffect(() => {
+    setTitle(task.title);
+  }, [task.id, task.title]);
+
+  useEffect(() => {
+    setNotes(task.notes);
+  }, [task.id, task.notes]);
+
+  useEffect(() => {
+    setDueDate(task.dueAt?.slice(0, 10) ?? "");
+  }, [task.id, task.dueAt]);
+
+  useEffect(() => {
+    if (!pickingDate) {
+      return;
+    }
+
+    const input = dateInputRef.current;
+
+    if (input) {
+      input.focus();
+      try {
+        input.showPicker?.();
+      } catch {
+        // Browsers may block showPicker; the focused date input still works.
+      }
+    }
+  }, [pickingDate]);
+
+  async function commitTitle() {
+    const next = title.trim();
+
+    if (!next) {
+      setTitle(task.title);
+      return;
+    }
+
+    if (next === task.title || !canWrite) {
+      setTitle(task.title);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onPatch({ title: next });
+    } catch {
+      setTitle(task.title);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function commitNotes() {
+    if (notes === task.notes || !canWrite) {
+      return;
+    }
+
+    try {
+      await onPatch({ notes });
+    } catch {
+      setNotes(task.notes);
+    }
+  }
+
+  async function saveDueDate(value: string) {
+    if (!canWrite) {
+      return;
+    }
+
+    const next = value ? `${value}T00:00:00.000Z` : null;
+
+    if (next === task.dueAt) {
+      return;
+    }
+
+    try {
+      await onPatch({
+        dueAt: next,
+        dueTimeZone: next ? localTimeZone() : null,
+      });
+    } catch {
+      setDueDate(task.dueAt?.slice(0, 10) ?? "");
+    }
+  }
+
+  function chooseDueDate(value: string) {
+    setDueDate(value);
+    setDueMenuOpen(false);
+    setPickingDate(false);
+    void saveDueDate(value);
+  }
+
+  const dueOptions = [
+    { label: "Today", value: localDateValue(0) },
+    { label: "Tomorrow", value: localDateValue(1) },
+    { label: "Next Week", value: localDateValue(7) },
+  ];
+
+  async function submitStep(event: FormEvent) {
+    event.preventDefault();
+    const next = newStep.trim();
+
+    if (!next || !canWrite || task.steps.length >= 200) {
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onAddStep(next);
+      setNewStep("");
+    } catch {
+      // The parent banner reports the failure.
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[450px] flex-col border-l border-[#e1dfdd] bg-[#f3f2f1] text-[#323130] shadow-2xl max-md:top-12 max-md:left-0 max-md:right-0 max-md:w-auto max-md:max-w-none max-md:overflow-x-hidden dark:border-[#3b3a39] dark:bg-[#202020] dark:text-[#f3f2f1] min-[1101px]:relative min-[1101px]:z-auto min-[1101px]:h-dvh min-[1101px]:w-auto min-[1101px]:max-w-none min-[1101px]:shadow-none">
+      <header className="flex min-h-14 items-center justify-between gap-3 px-4">
+        <button
+          className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-[#2564cf] dark:text-[#69a7ff]"
+          onClick={onClose}
+        >
+          <span className="text-2xl font-light leading-none" aria-hidden="true">
+            ‹
+          </span>
+          <span className="truncate">{listName}</span>
+        </button>
+        <button
+          className="grid size-8 flex-none place-items-center rounded-sm text-[#797775] hover:bg-[#e5efff] hover:text-[#2564cf] dark:text-[#c8c6c4] dark:hover:bg-[#263b5e]"
+          onClick={onClose}
+          aria-label="Close task"
+        >
+          <X className="size-4" aria-hidden="true" />
+        </button>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-4 pb-8">
+        <section className="rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
+          <div className="flex items-start gap-3">
+            <button
+              className={`mt-1 grid size-[21px] flex-none place-items-center rounded-full border-[1.5px] ${
+                completed
+                  ? "border-[#2564cf] bg-[#2564cf] text-white"
+                  : "border-[#9da19b] text-transparent hover:border-[#2564cf]"
+              } disabled:cursor-default`}
+              onClick={() => {
+                void onToggleComplete();
+              }}
+              disabled={!canWrite}
+              aria-label={completed ? "Mark incomplete" : "Mark complete"}
+            >
+              {completed && <Check className="size-3.5" aria-hidden="true" />}
+            </button>
+
+            <input
+              className="min-w-0 flex-1 bg-transparent text-lg font-semibold text-[#323130] dark:text-[#f3f2f1]"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={() => {
+                void commitTitle();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+              maxLength={1_000}
+              readOnly={!canWrite}
+              aria-label="Task title"
+            />
+
+            <button
+              className={`grid size-8 flex-none place-items-center rounded-md ${
+                important ? "text-[#ad8133]" : "text-[#b1b3ae] hover:text-[#9a7b38]"
+              } disabled:cursor-default`}
+              onClick={() => {
+                void onToggleImportant();
+              }}
+              disabled={!canWrite}
+              aria-label={important ? "Remove importance" : "Mark important"}
+            >
+              <Star
+                className="size-5"
+                fill={important ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-0.5">
+            {task.steps.map((step) => (
+              <StepRow
+                key={`${step.id}-${step.version}`}
+                step={step}
+                canWrite={canWrite}
+                onToggle={() =>
+                  onUpdateStep(step, { isCompleted: !step.isCompleted })
+                }
+                onRename={(next) => onUpdateStep(step, { title: next })}
+                onDelete={() => onDeleteStep(step)}
+                onReorder={(sourceId) => {
+                  const source = task.steps.find((item) => item.id === sourceId);
+                  if (source) {
+                    void onReorderStep(source, step);
+                  }
+                }}
+              />
+            ))}
+          </div>
+
+          {canWrite && task.steps.length < 200 && (
+            <form className="mt-2 flex items-center gap-2 border-t border-[#e1dfdd] pt-2 dark:border-[#3b3a39]" onSubmit={submitStep}>
+              <Plus className="size-4 flex-none text-[#2564cf]" aria-hidden="true" />
+              <input
+                className="min-w-0 flex-1 bg-transparent py-1 text-sm text-[#2564cf] placeholder:text-[#2564cf]/80"
+                value={newStep}
+                onChange={(event) => setNewStep(event.target.value)}
+                placeholder="Add a step"
+                aria-label="New step title"
+                maxLength={500}
+                disabled={busy}
+              />
+            </form>
+          )}
+        </section>
+
+        <button
+          type="button"
+          className="mt-3 flex w-full items-center gap-3 rounded-sm border border-[#e7e9e4] bg-white p-4 text-left text-sm text-[#605e5c] shadow-sm disabled:cursor-default dark:border-[#3b3a39] dark:bg-[#292929] dark:text-[#d2d0ce]"
+          onClick={() => {
+            setDueMenuOpen(true);
+            setPickingDate(false);
+          }}
+          disabled={!canWrite}
+        >
+          <Calendar className="size-5 flex-none" aria-hidden="true" />
+          <span className="flex-1">
+            {dueDate
+              ? `Due ${formatDueDate(`${dueDate}T00:00:00.000Z`)}`
+              : "Add Due Date"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`mt-3 flex w-full items-center gap-3 rounded-sm border p-4 text-left text-sm shadow-sm ${
+            myDay
+              ? "border-[#c7dcfa] bg-[#e5efff] text-[#2564cf] dark:border-[#35598d] dark:bg-[#263b5e] dark:text-[#69a7ff]"
+              : "border-[#e7e9e4] bg-white text-[#605e5c] dark:border-[#3b3a39] dark:bg-[#292929] dark:text-[#d2d0ce]"
+          }`}
+          onClick={() => {
+            void onToggleMyDay();
+          }}
+          disabled={myDayDisabled}
+          aria-pressed={myDay}
+        >
+          <Sun className="size-5 flex-none" aria-hidden="true" />
+          <span className="flex-1">
+            {myDay ? "Remove from My Day" : "Add to My Day"}
+          </span>
+          {myDay && <Check className="size-4 flex-none" aria-hidden="true" />}
+        </button>
+
+        <label className="mt-3 block rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
+          <span className="mb-2 block text-xs font-semibold text-[#797775] dark:text-[#c8c6c4]">
+            Notes
+          </span>
+          <textarea
+            className="min-h-[110px] w-full resize-none bg-transparent text-sm leading-relaxed text-[#555954] dark:text-[#d2d0ce]"
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            onBlur={() => {
+              void commitNotes();
+            }}
+            maxLength={100_000}
+            readOnly={!canWrite}
+            placeholder="Add note"
+            aria-label="Task notes"
+          />
+        </label>
+
+        {canWrite && (
+          <button
+            className="mt-6 flex items-center gap-2 text-sm text-[#a65349] hover:text-[#8e453d]"
+            onClick={onDelete}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+            Delete task
+          </button>
+        )}
+      </div>
+
+      {dueMenuOpen && (
+        <div className="absolute inset-0 z-20">
+          <button
+            className="absolute inset-0 bg-black/25"
+            onClick={() => {
+              setDueMenuOpen(false);
+              setPickingDate(false);
+            }}
+            aria-label="Close due date menu"
+          />
+          <div
+            className="absolute inset-x-0 bottom-0 rounded-t-md border-t border-[#e1dfdd] bg-white p-2 shadow-2xl dark:border-[#3b3a39] dark:bg-[#292929]"
+            role="menu"
+            aria-label="Due date options"
+          >
+            <div className="flex items-center justify-between px-2 py-1">
+              <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#999c96]">
+                Due date
+              </p>
+              <button
+                className="grid size-7 place-items-center rounded-sm text-[#797775] hover:bg-[#f3f2f1] dark:text-[#c8c6c4] dark:hover:bg-[#323130]"
+                onClick={() => {
+                  setDueMenuOpen(false);
+                  setPickingDate(false);
+                }}
+                aria-label="Close due date menu"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {dueOptions.map((option) => (
+              <button
+                key={option.label}
+                className="flex w-full items-center gap-3 rounded-sm px-3 py-2.5 text-left text-sm text-[#323130] hover:bg-[#f3f2f1] dark:text-[#f3f2f1] dark:hover:bg-[#323130]"
+                role="menuitem"
+                onClick={() => chooseDueDate(option.value)}
+              >
+                <Calendar className="size-4 flex-none text-[#797775]" aria-hidden="true" />
+                {option.label}
+              </button>
+            ))}
+
+            {!pickingDate ? (
+              <button
+                className="flex w-full items-center gap-3 rounded-sm px-3 py-2.5 text-left text-sm text-[#2564cf] hover:bg-[#e5efff] dark:text-[#69a7ff] dark:hover:bg-[#263b5e]"
+                role="menuitem"
+                onClick={() => setPickingDate(true)}
+              >
+                <Calendar className="size-4 flex-none" aria-hidden="true" />
+                Pick a Date
+              </button>
+            ) : (
+              <div className="px-2 pb-1 pt-2">
+                <input
+                  ref={dateInputRef}
+                  className="h-10 w-full rounded-sm border border-[#d2d0ce] bg-white px-3 text-sm text-[#323130] dark:border-[#484644] dark:bg-[#1b1a19] dark:text-[#f3f2f1]"
+                  type="date"
+                  value={dueDate}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      chooseDueDate(event.target.value);
+                    }
+                  }}
+                  aria-label="Pick a due date"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function StepRow({
+  step,
+  canWrite,
+  onToggle,
+  onRename,
+  onDelete,
+  onReorder,
+}: {
+  step: ApiStep;
+  canWrite: boolean;
+  onToggle: () => Promise<ApiStep>;
+  onRename: (title: string) => Promise<ApiStep>;
+  onDelete: () => Promise<void>;
+  onReorder: (sourceId: string) => void;
+}) {
+  const [title, setTitle] = useState(step.title);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setTitle(step.title);
+  }, [step.id, step.title]);
+
+  async function commit() {
+    const next = title.trim();
+
+    if (!next) {
+      setTitle(step.title);
+      return;
+    }
+
+    if (next === step.title) {
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onRename(next);
+    } catch {
+      setTitle(step.title);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="group/step flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-[#f7f7f7] dark:hover:bg-[#323130]"
+      draggable={canWrite}
+      onDragStart={(event) => {
+        if (!canWrite) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", step.id);
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        onReorder(event.dataTransfer.getData("text/plain"));
+      }}
+    >
+      {canWrite && (
+        <GripVertical
+          className="size-3.5 flex-none cursor-grab text-[#b1b3ae] opacity-0 group-hover/step:opacity-100"
+          aria-hidden="true"
+        />
+      )}
+      <input
+        type="checkbox"
+        className="size-4 flex-none accent-[#2564cf]"
+        checked={step.isCompleted}
+        onChange={() => {
+          void onToggle().catch(() => {
+            // The parent banner reports the failure.
+          });
+        }}
+        disabled={!canWrite}
+        aria-label={step.isCompleted ? "Mark step incomplete" : "Mark step complete"}
+      />
+      <input
+        className={`min-w-0 flex-1 bg-transparent text-sm ${
+          step.isCompleted
+            ? "text-[#a0a39d] line-through"
+            : "text-[#5e625d] dark:text-[#d2d0ce]"
+        }`}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        onBlur={() => {
+          void commit();
+        }}
+        readOnly={!canWrite}
+        maxLength={500}
+        aria-label="Step title"
+        disabled={busy}
+      />
+      {canWrite && (
+        <button
+          className="grid size-6 flex-none place-items-center rounded-sm text-[#b1b3ae] opacity-0 hover:bg-[#f6e9e7] hover:text-[#a65349] group-hover/step:opacity-100"
+          onClick={() => {
+            void onDelete();
+          }}
+          aria-label="Delete step"
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DeleteTaskDialog({
+  task,
+  busy,
+  onConfirm,
+  onClose,
+}: {
+  task: ApiTask;
+  busy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4">
+      <div
+        className="w-full max-w-sm rounded-sm bg-white p-5 text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-task-title"
+      >
+        <h2 id="delete-task-title" className="text-lg font-semibold">
+          Delete “{task.title}”?
+        </h2>
+        <p className="mt-2 text-sm text-[#797775] dark:text-[#c8c6c4]">
+          This permanently deletes the task and its steps.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            className="min-h-9 rounded-sm border border-[#d2d0ce] px-3 text-xs font-semibold hover:bg-[#f3f2f1] dark:border-[#484644] dark:hover:bg-[#323130]"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button
+            className="flex min-h-9 items-center gap-2 rounded-sm bg-[#a65349] px-4 text-xs font-semibold text-white hover:bg-[#8e453d] disabled:opacity-60"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+            Delete task
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type ListNavItemProps = {
+  list: ApiList;
+  active: boolean;
+  isDefault: boolean;
+  menuOpen: boolean;
+  dragging: boolean;
+  dragOver: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  openMenuUp: boolean;
+  readOnly: boolean;
+  onSelect: () => void;
+  onToggleMenu: () => void;
+  onCloseMenu: () => void;
+  onRename: () => void;
+  onSetDefault: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDelete: () => void;
+  onDragStart: () => void;
+  onDragOver: () => void;
+  onDrop: (sourceId: string) => void;
+  onDragEnd: () => void;
+};
+
+function ListNavItem({
+  list,
+  active,
+  isDefault,
+  menuOpen,
+  dragging,
+  dragOver,
+  canMoveUp,
+  canMoveDown,
+  openMenuUp,
+  readOnly,
+  onSelect,
+  onToggleMenu,
+  onCloseMenu,
+  onRename,
+  onSetDefault,
+  onMoveUp,
+  onMoveDown,
+  onDelete,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: ListNavItemProps) {
+  return (
+    <div
+      className={`group relative flex items-center rounded-sm ${
+        active
+          ? "bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]"
+          : "text-[#5d625c] hover:bg-[#edebe9] hover:text-[#323130] dark:text-[#d2d0ce] dark:hover:bg-[#323130] dark:hover:text-white"
+      } ${dragging ? "opacity-50" : ""} ${
+        dragOver ? "ring-2 ring-[#2564cf]/40 ring-inset" : ""
+      }`}
+      draggable={!readOnly}
+      onDragStart={(event) => {
+        if (readOnly) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", list.id);
+        onDragStart();
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        onDragOver();
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        onDrop(event.dataTransfer.getData("text/plain"));
+      }}
+      onDragEnd={onDragEnd}
+    >
+      <button
+        className="flex min-h-[42px] min-w-0 flex-1 items-center gap-2.5 px-2.5 py-0 text-left text-sm"
+        onClick={onSelect}
+        aria-current={active ? "page" : undefined}
+      >
+        <GripVertical
+          className="size-3.5 flex-none cursor-grab text-[#b1b3ae] opacity-0 group-hover:opacity-100 max-md:opacity-100"
+          aria-hidden="true"
+        />
+        <ListChecks className="size-[17px] flex-none" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">{list.name}</span>
+        {isDefault && (
+          <span
+            className="flex-none rounded bg-[#e5efff] px-1.5 py-0.5 text-[9px] font-semibold text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]"
+            title="Default list"
+          >
+            Default
+          </span>
+        )}
+        {list.role !== "owner" && (
+          <span
+            className="flex flex-none items-center gap-1 text-[#797775] dark:text-[#a19f9d]"
+            title={`Shared list · ${list.role}`}
+            aria-label={`Shared list, ${list.role}`}
+          >
+            <Users className="size-4" aria-hidden="true" />
+            <span className="rounded bg-[#e4e8e3] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#6e7c72] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
+              {list.role}
+            </span>
+          </span>
+        )}
+      </button>
+
+      {!readOnly && (
+        <button
+          className={`mr-1 grid size-8 flex-none place-items-center rounded-sm text-[#797775] opacity-0 hover:bg-black/5 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100 dark:text-[#c8c6c4] dark:hover:bg-white/10 ${
+            menuOpen ? "opacity-100" : ""
+          }`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleMenu();
+          }}
+          aria-label={`Actions for ${list.name}`}
+          aria-expanded={menuOpen}
+        >
+          <MoreHorizontal className="size-4" aria-hidden="true" />
+        </button>
+      )}
+
+      {menuOpen && (
+        <>
+          <button
+            className="fixed inset-0 z-10 cursor-default"
+            aria-label="Close list menu"
+            onClick={onCloseMenu}
+          />
+          <div
+            className={`absolute right-1 z-20 w-44 rounded-sm border border-[#e1dfdd] bg-white py-1 text-[#323130] shadow-lg dark:border-[#3b3a39] dark:bg-[#292929] dark:text-[#f3f2f1] ${
+              openMenuUp ? "bottom-9" : "top-9"
+            }`}
+          >
+            <MenuItem icon={<Pencil className="size-4" />} label="Rename" onClick={onRename} />
+            {!isDefault && (
+              <MenuItem icon={<Star className="size-4" />} label="Set as default" onClick={onSetDefault} />
+            )}
+            <MenuItem
+              icon={<ArrowUp className="size-4" />}
+              label="Move up"
+              onClick={onMoveUp}
+              disabled={!canMoveUp}
+            />
+            <MenuItem
+              icon={<ArrowDown className="size-4" />}
+              label="Move down"
+              onClick={onMoveDown}
+              disabled={!canMoveDown}
+            />
+            <div className="my-1 border-t border-[#e1dfdd] dark:border-[#3b3a39]" />
+            <MenuItem
+              icon={<Trash2 className="size-4" />}
+              label="Delete"
+              onClick={onDelete}
+              destructive
+            />
+          </div>
         </>
       )}
-    </Shell>
+    </div>
+  );
+}
+
+function MenuItem({
+  icon,
+  label,
+  onClick,
+  disabled = false,
+  destructive = false,
+}: {
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+}) {
+  return (
+    <button
+      className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs hover:bg-[#f3f2f1] disabled:cursor-default disabled:opacity-40 dark:hover:bg-[#323130] ${
+        destructive ? "text-[#a65349]" : ""
+      }`}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      <span aria-hidden="true">{icon}</span>
+      {label}
+    </button>
+  );
+}
+
+function ListNameDialog({
+  title,
+  submitLabel,
+  initialValue,
+  onSubmit,
+  onClose,
+}: {
+  title: string;
+  submitLabel: string;
+  initialValue: string;
+  onSubmit: (name: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    const name = value.trim();
+
+    if (!name) {
+      setError("Enter a list name.");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+
+    try {
+      await onSubmit(name);
+    } catch (submitError) {
+      setError(formatApiError(submitError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+      <div
+        className="w-full max-w-sm rounded-sm bg-white p-5 text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="list-dialog-title"
+      >
+        <div className="flex items-center justify-between">
+          <h2 id="list-dialog-title" className="text-lg font-semibold">
+            {title}
+          </h2>
+          <button
+            className="grid size-8 place-items-center rounded-sm hover:bg-[#f3f2f1] dark:hover:bg-[#323130]"
+            onClick={onClose}
+            aria-label="Close dialog"
+            disabled={busy}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          <label className="mt-4 block text-xs font-semibold text-[#797775] dark:text-[#c8c6c4]">
+            List name
+            <input
+              className="mt-1.5 h-10 w-full rounded-sm border border-[#d2d0ce] bg-white px-3 text-sm text-[#323130] focus:border-[#2564cf] focus:outline-none focus:ring-2 focus:ring-[#2564cf]/20 dark:border-[#484644] dark:bg-[#1b1a19] dark:text-[#f3f2f1]"
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              maxLength={200}
+              autoFocus
+              disabled={busy}
+            />
+          </label>
+
+          {error && <p className="mt-2 text-xs text-[#a65349]">{error}</p>}
+
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              className="min-h-9 rounded-sm border border-[#d2d0ce] px-3 text-xs font-semibold hover:bg-[#f3f2f1] dark:border-[#484644] dark:hover:bg-[#323130]"
+              onClick={onClose}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="flex min-h-9 items-center gap-2 rounded-sm bg-[#2564cf] px-4 text-xs font-semibold text-white hover:bg-[#1d4f9f] disabled:opacity-60"
+              disabled={busy}
+            >
+              {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+              {submitLabel}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function DeleteListDialog({
+  list,
+  busy,
+  onConfirm,
+  onClose,
+}: {
+  list: ApiList;
+  busy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+      <div
+        className="w-full max-w-sm rounded-sm bg-white p-5 text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-list-title"
+      >
+        <h2 id="delete-list-title" className="text-lg font-semibold">
+          Delete “{list.name}”?
+        </h2>
+        <p className="mt-2 text-sm text-[#797775] dark:text-[#c8c6c4]">
+          This permanently deletes the list and everything in it.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            className="min-h-9 rounded-sm border border-[#d2d0ce] px-3 text-xs font-semibold hover:bg-[#f3f2f1] dark:border-[#484644] dark:hover:bg-[#323130]"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button
+            className="flex min-h-9 items-center gap-2 rounded-sm bg-[#a65349] px-4 text-xs font-semibold text-white hover:bg-[#8e453d] disabled:opacity-60"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+            Delete list
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

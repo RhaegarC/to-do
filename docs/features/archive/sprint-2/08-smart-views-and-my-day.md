@@ -1,6 +1,6 @@
 # Feature 08 — Smart views and My Day
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 8
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-SV-01–FR-SV-05
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The smart
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The smart
 view navigation, grouped task lists, and My Day affordances are UI-bearing.
 
 ## Summary
