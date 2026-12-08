@@ -1130,7 +1130,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           )}
 
           {selected && !tasksLoading && (
-            <div className="mx-auto max-w-3xl">
+            <div className="w-full">
               {openTasks.map((task) => (
                 <TaskRow
                   key={task.id}
@@ -1689,7 +1689,7 @@ function TaskDetail({
   }
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[450px] flex-col border-l border-[#e1dfdd] bg-[#f3f2f1] text-[#323130] shadow-2xl max-md:top-12 max-md:left-0 max-md:right-0 max-md:w-auto max-md:max-w-none max-md:overflow-x-hidden dark:border-[#3b3a39] dark:bg-[#202020] dark:text-[#f3f2f1] min-[1101px]:static min-[1101px]:z-auto min-[1101px]:h-dvh min-[1101px]:w-auto min-[1101px]:max-w-none min-[1101px]:shadow-none">
+    <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[450px] flex-col border-l border-[#e1dfdd] bg-[#f3f2f1] text-[#323130] shadow-2xl max-md:top-12 max-md:left-0 max-md:right-0 max-md:w-auto max-md:max-w-none max-md:overflow-x-hidden dark:border-[#3b3a39] dark:bg-[#202020] dark:text-[#f3f2f1] min-[1101px]:relative min-[1101px]:z-auto min-[1101px]:h-dvh min-[1101px]:w-auto min-[1101px]:max-w-none min-[1101px]:shadow-none">
       <header className="flex min-h-14 items-center justify-between gap-3 px-4">
         <button
           className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-[#2564cf] dark:text-[#69a7ff]"
