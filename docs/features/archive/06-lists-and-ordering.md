@@ -1,6 +1,6 @@
 # Feature 06 — Lists and ordering
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 6
 
