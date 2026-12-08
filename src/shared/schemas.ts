@@ -139,6 +139,13 @@ export const taskListQuerySchema = z.object({
   view: z.enum(["open", "completed", "all"]).default("all"),
 });
 
+export const searchQuerySchema = z.object({
+  q: z.string().trim().min(2).max(100),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+  cursor: z.string().min(1).optional(),
+  state: z.enum(["open", "completed", "all"]).default("all"),
+});
+
 export const taskParamsSchema = z.object({ id: taskIdSchema });
 export const stepParamsSchema = z.object({ id: stepIdSchema });
 

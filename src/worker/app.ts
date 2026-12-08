@@ -12,6 +12,7 @@ import { isOriginAllowed } from "./http/cors";
 import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { requestIdMiddleware } from "./http/request-id";
 import { listRoutes } from "./lists/routes";
+import { searchRoutes } from "./search/routes";
 import { listTaskRoutes, stepRoutes, taskRoutes } from "./tasks/routes";
 import { viewRoutes } from "./views/routes";
 
@@ -80,6 +81,7 @@ export function createApp(options: AppOptions = {}) {
   api.route("/tasks", taskRoutes);
   api.route("/steps", stepRoutes);
   api.route("/views", viewRoutes);
+  api.route("/search", searchRoutes);
 
   api.notFound((c) => errorResponse(c, 404, "not_found", "Not found"));
   app.route(API_PREFIX, api);
