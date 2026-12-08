@@ -1,6 +1,6 @@
 # Feature 08 — Smart views and My Day
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 8
 
