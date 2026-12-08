@@ -707,15 +707,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
-          {selected ? (
-            <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
-              <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
-                <ListChecks className="size-7" aria-hidden="true" />
-              </span>
-              <h2 className="mt-4 text-[19px] font-semibold">No tasks yet</h2>
-              <p className="mt-1 text-xs text-white/75">This list is ready for tasks.</p>
-            </div>
-          ) : (
+          {!selected && (
             <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
               <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
                 <ListChecks className="size-7" aria-hidden="true" />
