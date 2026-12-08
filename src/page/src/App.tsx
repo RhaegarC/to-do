@@ -1810,12 +1810,11 @@ function TaskDetail({
           disabled={!canWrite}
         >
           <Calendar className="size-5 flex-none" aria-hidden="true" />
-          <span className="flex-1">Add Due Date</span>
-          {task.dueAt && (
-            <span className="text-xs text-[#2564cf] dark:text-[#69a7ff]">
-              {formatDueDate(task.dueAt)}
-            </span>
-          )}
+          <span className="flex-1">
+            {dueDate
+              ? `Due ${formatDueDate(`${dueDate}T00:00:00.000Z`)}`
+              : "Add Due Date"}
+          </span>
         </button>
 
         <label className="mt-3 block rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
