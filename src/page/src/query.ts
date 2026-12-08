@@ -42,6 +42,10 @@ export function cacheKeys(accountKey: string) {
   };
 }
 
+export function purgeListCache(accountKey: string, listId: string) {
+  queryClient.removeQueries({ queryKey: ["tasks", accountKey, listId] });
+}
+
 export function readLastSynced(accountKey: string): string | null {
   return localStorage.getItem(`${LAST_SYNCED_PREFIX}${accountKey}`);
 }

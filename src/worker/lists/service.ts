@@ -3,8 +3,9 @@ import {
   resolveDefaultAfterDelete,
   shouldBecomeDefault,
 } from "../../shared/lists";
+import { canManageList, isListRole, type ListRole } from "../../shared/roles";
 
-export type ListRole = "owner" | "editor" | "viewer";
+export type { ListRole } from "../../shared/roles";
 
 export type ListRecord = {
   id: string;
@@ -58,7 +59,7 @@ type ListRow = {
 };
 
 function role(value: string): ListRole {
-  if (value === "owner" || value === "editor" || value === "viewer") {
+  if (isListRole(value)) {
     return value;
   }
 
@@ -221,7 +222,7 @@ export async function updateList(
     return access;
   }
 
-  if (access.list.role !== "owner") {
+  if (!canManageList(access.list.role)) {
     return { ok: false, reason: "forbidden" };
   }
 
@@ -320,7 +321,7 @@ export async function deleteList(
     return access;
   }
 
-  if (access.list.role !== "owner") {
+  if (!canManageList(access.list.role)) {
     return { ok: false, reason: "forbidden" };
   }
 
