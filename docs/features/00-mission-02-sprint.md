@@ -1,6 +1,6 @@
 # Mission: Sprint 2 — Personal core
 
-**Status:** Planned
+**Status:** Complete — features 06–10 archived; PWA install/offline manual verification pending.
 
 **Sprint:** 2
 
@@ -20,11 +20,11 @@ editing offline.
 
 | Subtask | Scope | Depends on | Status |
 |---|---|---|---|
-| [06 — Lists and ordering](archive/06-lists-and-ordering.md) | List CRUD, owner membership, fractional ordering, default list, list navigation UI. | Sprint 1 | Archived |
-| [07 — Tasks and steps](archive/07-tasks-and-steps.md) | Task CRUD, completion, importance, dates, notes, steps, reorder, move, hard delete. | 06 | Archived |
-| [08 — Smart views and My Day](archive/08-smart-views-and-my-day.md) | Private My Day, Planned, Important, Tasks, Completed views with timezone-aware grouping. | 07 | Archived |
-| [09 — Search](09-search.md) | Access-scoped title/notes search with escaped wildcards and pagination. | 07 | Planned |
-| [10 — PWA shell and offline reads](10-pwa-shell-and-offline-reads.md) | Manifest, service worker, app shell cache, IndexedDB query persistence, offline indicator. | 06–08 | Planned |
+| [06 — Lists and ordering](archive/sprint-2/06-lists-and-ordering.md) | List CRUD, owner membership, fractional ordering, default list, list navigation UI. | Sprint 1 | Archived |
+| [07 — Tasks and steps](archive/sprint-2/07-tasks-and-steps.md) | Task CRUD, completion, importance, dates, notes, steps, reorder, move, hard delete. | 06 | Archived |
+| [08 — Smart views and My Day](archive/sprint-2/08-smart-views-and-my-day.md) | Private My Day, Planned, Important, Tasks, Completed views with timezone-aware grouping. | 07 | Archived |
+| [09 — Search](archive/sprint-2/09-search.md) | Access-scoped title/notes search with escaped wildcards and pagination. | 07 | Archived |
+| [10 — PWA shell and offline reads](archive/sprint-2/10-pwa-shell-and-offline-reads.md) | Manifest, service worker, app shell cache, IndexedDB query persistence, offline indicator. | 06–08 | Archived |
 
 ## Out of scope
 

@@ -1,6 +1,6 @@
 # Feature 10 — PWA shell and offline reads
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 10
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-OF-01–FR-OF-03, FR-OF-07 (partial), FR-OF-09, §14.4
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The offline
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The offline
 banner, last-synced indicator, install prompt, and update prompt are UI-bearing.
 
 ## Summary
