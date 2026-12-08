@@ -13,6 +13,7 @@ import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { requestIdMiddleware } from "./http/request-id";
 import { listRoutes } from "./lists/routes";
 import { searchRoutes } from "./search/routes";
+import { memberRoutes } from "./sharing/routes";
 import { listTaskRoutes, stepRoutes, taskRoutes } from "./tasks/routes";
 import { viewRoutes } from "./views/routes";
 
@@ -78,6 +79,7 @@ export function createApp(options: AppOptions = {}) {
 
   api.route("/lists", listRoutes);
   api.route("/lists", listTaskRoutes);
+  api.route("/lists", memberRoutes);
   api.route("/tasks", taskRoutes);
   api.route("/steps", stepRoutes);
   api.route("/views", viewRoutes);

@@ -146,6 +146,14 @@ export const searchQuerySchema = z.object({
   state: z.enum(["open", "completed", "all"]).default("all"),
 });
 
+export const memberRoleSchema = z.enum(["editor", "viewer"]);
+export const memberParamsSchema = z.object({
+  id: listIdSchema,
+  userId: taskIdSchema,
+});
+export const memberRoleUpdateSchema = z.object({ role: memberRoleSchema }).strict();
+export const transferOwnershipSchema = z.object({ userId: taskIdSchema }).strict();
+
 export const taskParamsSchema = z.object({ id: taskIdSchema });
 export const stepParamsSchema = z.object({ id: stepIdSchema });
 

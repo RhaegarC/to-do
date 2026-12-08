@@ -1,6 +1,7 @@
 import { nextSortKey } from "../../shared/lists";
 import { canMoveTask, completionFields, stepCapReached } from "../../shared/tasks";
-import { getListForUser, type ListRole } from "../lists/service";
+import { canEditTasks, type ListRole } from "../../shared/roles";
+import { getListForUser } from "../lists/service";
 
 export type TaskImportance = "low" | "normal" | "high";
 
@@ -305,7 +306,7 @@ async function readStep(db: D1Database, stepId: string): Promise<StepRecord | nu
 }
 
 function canWrite(roleValue: ListRole): boolean {
-  return roleValue === "owner" || roleValue === "editor";
+  return canEditTasks(roleValue);
 }
 
 async function staleTask(db: D1Database, taskId: string): Promise<TaskWriteResult> {
