@@ -1,7 +1,7 @@
 # ToDo v1 sprint roadmap
 
-**Status:** Sprint 1 archived — local development and Microsoft sign-in are complete; Cloudflare dev
-deployment is deferred. Sprint 2 is next; Sprints 3–5 are planned.
+**Status:** Sprints 1–2 archived; Sprint 3 is in progress, with feature 11 archived. Cloudflare dev
+deployment is deferred.
 
 **Product reference:** [`docs/PRD.md`](../PRD.md). The PRD is canonical for scope, decisions, data
 model, API, security, and testing. A feature that disagrees with it is either wrong or is proposing
