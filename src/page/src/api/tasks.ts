@@ -1,0 +1,194 @@
+import { apiRequest } from "./client";
+
+export type TaskImportance = "low" | "normal" | "high";
+export type TaskView = "open" | "completed" | "all";
+
+export type ApiStep = {
+  id: string;
+  taskId: string;
+  title: string;
+  isCompleted: boolean;
+  sortKey: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ApiTask = {
+  id: string;
+  listId: string;
+  title: string;
+  notes: string;
+  dueAt: string | null;
+  dueTimeZone: string | null;
+  startAt: string | null;
+  reminderAt: string | null;
+  importance: TaskImportance;
+  completedAt: string | null;
+  completedBy: string | null;
+  recurrenceRule: string | null;
+  recurrenceTimeZone: string | null;
+  seriesId: string | null;
+  sortKey: string;
+  version: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  steps: ApiStep[];
+};
+
+export type TaskCreate = {
+  id?: string;
+  title: string;
+  notes?: string;
+  dueAt?: string | null;
+  dueTimeZone?: string | null;
+  startAt?: string | null;
+  reminderAt?: string | null;
+  importance?: TaskImportance;
+  sortKey?: string;
+};
+
+export type TaskUpdate = {
+  expectedVersion: number;
+  title?: string;
+  notes?: string;
+  dueAt?: string | null;
+  dueTimeZone?: string | null;
+  startAt?: string | null;
+  reminderAt?: string | null;
+  importance?: TaskImportance;
+};
+
+export type StepUpdate = {
+  expectedVersion: number;
+  title?: string;
+  isCompleted?: boolean;
+  sortKey?: string;
+};
+
+export async function fetchTasks(
+  token: string,
+  listId: string,
+  view: TaskView = "all",
+): Promise<ApiTask[]> {
+  const body = await apiRequest<{ tasks: ApiTask[] }>(
+    `/api/v1/lists/${encodeURIComponent(listId)}/tasks?view=${view}`,
+    token,
+  );
+
+  return body.tasks;
+}
+
+export async function createTask(
+  token: string,
+  listId: string,
+  input: TaskCreate,
+): Promise<ApiTask> {
+  const body = await apiRequest<{ task: ApiTask }>(
+    `/api/v1/lists/${encodeURIComponent(listId)}/tasks`,
+    token,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+
+  return body.task;
+}
+
+export async function updateTask(
+  token: string,
+  taskId: string,
+  update: TaskUpdate,
+): Promise<ApiTask> {
+  const body = await apiRequest<{ task: ApiTask }>(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}`,
+    token,
+    { method: "PATCH", body: JSON.stringify(update) },
+  );
+
+  return body.task;
+}
+
+export async function completeTask(
+  token: string,
+  taskId: string,
+  expectedVersion: number,
+  completed: boolean,
+): Promise<ApiTask> {
+  const body = await apiRequest<{ task: ApiTask }>(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/complete`,
+    token,
+    { method: "POST", body: JSON.stringify({ expectedVersion, completed }) },
+  );
+
+  return body.task;
+}
+
+export async function reorderTask(
+  token: string,
+  taskId: string,
+  expectedVersion: number,
+  sortKey: string,
+): Promise<ApiTask> {
+  const body = await apiRequest<{ task: ApiTask }>(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/reorder`,
+    token,
+    { method: "POST", body: JSON.stringify({ expectedVersion, sortKey }) },
+  );
+
+  return body.task;
+}
+
+export async function moveTask(
+  token: string,
+  taskId: string,
+  expectedVersion: number,
+  targetListId: string,
+): Promise<ApiTask> {
+  const body = await apiRequest<{ task: ApiTask }>(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/move`,
+    token,
+    { method: "POST", body: JSON.stringify({ expectedVersion, targetListId }) },
+  );
+
+  return body.task;
+}
+
+export async function deleteTask(token: string, taskId: string): Promise<void> {
+  await apiRequest<void>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, token, {
+    method: "DELETE",
+  });
+}
+
+export async function createStep(
+  token: string,
+  taskId: string,
+  title: string,
+): Promise<ApiStep> {
+  const body = await apiRequest<{ step: ApiStep }>(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/steps`,
+    token,
+    { method: "POST", body: JSON.stringify({ title }) },
+  );
+
+  return body.step;
+}
+
+export async function updateStep(
+  token: string,
+  stepId: string,
+  update: StepUpdate,
+): Promise<ApiStep> {
+  const body = await apiRequest<{ step: ApiStep }>(
+    `/api/v1/steps/${encodeURIComponent(stepId)}`,
+    token,
+    { method: "PATCH", body: JSON.stringify(update) },
+  );
+
+  return body.step;
+}
+
+export async function deleteStep(token: string, stepId: string): Promise<void> {
+  await apiRequest<void>(`/api/v1/steps/${encodeURIComponent(stepId)}`, token, {
+    method: "DELETE",
+  });
+}
