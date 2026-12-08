@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useRef,
   useState,
   type Dispatch,
   type FormEvent,
@@ -57,10 +58,7 @@ type MeResponse = {
   pendingInviteCount: number;
 };
 
-type DialogState =
-  | { kind: "create" }
-  | { kind: "rename"; list: ApiList }
-  | null;
+type DialogState = { kind: "rename"; list: ApiList } | null;
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -355,6 +353,8 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [focusListNameId, setFocusListNameId] = useState<string | null>(null);
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
@@ -399,16 +399,39 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     return updated;
   }
 
-  async function createNewList(name: string) {
-    const created = await createList(token, name);
+  async function createNewList() {
+    if (creating) {
+      return;
+    }
 
-    setLists((current) => sortLists([...current, created]));
-    setSelectedId(created.id);
-    setSidebarOpen(false);
+    setCreating(true);
+    setActionError(null);
+
+    try {
+      const created = await createList(token, "Untitled list");
+
+      setLists((current) => sortLists([...current, created]));
+      setSelectedId(created.id);
+      setFocusListNameId(created.id);
+      setSidebarOpen(false);
+    } catch (error) {
+      setActionError(formatApiError(error));
+    } finally {
+      setCreating(false);
+    }
   }
 
   async function renameList(list: ApiList, name: string) {
-    await persistListUpdate(list, { expectedVersion: list.version, name });
+    try {
+      await persistListUpdate(list, { expectedVersion: list.version, name });
+      setFocusListNameId(null);
+    } catch (error) {
+      setActionError(formatApiError(error));
+      if (error instanceof ApiError && error.status === 409) {
+        await refreshAfterConflict();
+      }
+      throw error;
+    }
   }
 
   async function makeDefault(list: ApiList) {
@@ -610,14 +633,18 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
         </nav>
 
         <button
-          className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] dark:border-[#3b3a39] dark:text-[#69a7ff]"
+          className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-wait disabled:opacity-60 dark:border-[#3b3a39] dark:text-[#69a7ff]"
           onClick={() => {
-            setActionError(null);
-            setDialog({ kind: "create" });
+            void createNewList();
           }}
+          disabled={creating}
         >
-          <Plus className="size-[18px]" aria-hidden="true" />
-          New list
+          {creating ? (
+            <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
+          ) : (
+            <Plus className="size-[18px]" aria-hidden="true" />
+          )}
+          {creating ? "Creating…" : "New list"}
         </button>
       </aside>
 
@@ -639,9 +666,19 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/70">
             Lists
           </p>
-          <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
-            {selected?.name ?? "Your lists"}
-          </h1>
+          {selected ? (
+            <EditableListTitle
+              key={selected.id}
+              list={selected}
+              shouldFocus={focusListNameId === selected.id}
+              onFocusHandled={() => setFocusListNameId(null)}
+              onSave={(name) => renameList(selected, name)}
+            />
+          ) : (
+            <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+              Your lists
+            </h1>
+          )}
           <p className="mt-1 text-[13px] text-white/85">
             {selected
               ? selected.isDefault
@@ -689,17 +726,8 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               <p className="mt-1 text-xs text-white/75">
                 {lists.length
                   ? "Choose a list from the sidebar."
-                  : "Lists keep related tasks together."}
+                  : "Create your first list from the sidebar."}
               </p>
-              {!lists.length && (
-                <button
-                  className="mx-auto mt-5 flex min-h-10 items-center gap-2 rounded-sm bg-[#2564cf] px-4 text-sm font-semibold text-white hover:bg-[#1d4f9f]"
-                  onClick={() => setDialog({ kind: "create" })}
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                  New list
-                </button>
-              )}
             </div>
           )}
 
@@ -710,19 +738,6 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           )}
         </div>
       </section>
-
-      {dialog?.kind === "create" && (
-        <ListNameDialog
-          title="New list"
-          submitLabel="Create list"
-          initialValue=""
-          onClose={() => setDialog(null)}
-          onSubmit={async (name) => {
-            await createNewList(name);
-            setDialog(null);
-          }}
-        />
-      )}
 
       {dialog?.kind === "rename" && (
         <ListNameDialog
@@ -746,6 +761,92 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
         />
       )}
     </main>
+  );
+}
+
+function EditableListTitle({
+  list,
+  shouldFocus,
+  onFocusHandled,
+  onSave,
+}: {
+  list: ApiList;
+  shouldFocus: boolean;
+  onFocusHandled: () => void;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState(list.name);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef(false);
+
+  useEffect(() => {
+    setValue(list.name);
+  }, [list.id, list.name]);
+
+  useEffect(() => {
+    if (!shouldFocus) {
+      return;
+    }
+
+    const input = inputRef.current;
+
+    if (input) {
+      input.focus();
+      input.select();
+    }
+
+    onFocusHandled();
+  }, [shouldFocus, onFocusHandled]);
+
+  async function commit() {
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      setValue(list.name);
+      return;
+    }
+
+    const name = value.trim();
+
+    if (!name) {
+      setValue(list.name);
+      return;
+    }
+
+    if (name === list.name) {
+      setValue(list.name);
+      return;
+    }
+
+    try {
+      await onSave(name);
+    } catch {
+      setValue(list.name);
+    }
+  }
+
+  return (
+    <input
+      ref={inputRef}
+      className="mt-1 w-full min-w-0 rounded-sm border-0 bg-transparent px-0 py-0 text-2xl font-semibold text-white drop-shadow-sm focus:bg-white/10 focus:px-1 focus:py-0.5 max-md:text-[34px]"
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={() => {
+        void commit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          cancelRef.current = true;
+          event.currentTarget.blur();
+        }
+      }}
+      maxLength={200}
+      aria-label="List name"
+      spellCheck={false}
+    />
   );
 }
 
