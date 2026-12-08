@@ -25,7 +25,7 @@ archived.
 | Sprint | Mission | Main outcome | Features | Depends on |
 |---|---|---|---|---|
 | 1 | [Foundations](archive/sprint-1/00-mission-01-sprint.md) | Pages/Worker skeleton, canonical D1 schema, Entra sign-in, API host conventions, test tiers; Cloudflare dev deployment deferred | 01–05 | — |
-| 2 | [Personal core](00-mission-02-sprint.md) | Lists, tasks, steps, search, smart views, installable PWA with offline reads | 06–10 | Sprint 1 |
+| 2 | [Personal core](archive/sprint-2/00-mission-02-sprint.md) | Lists, tasks, steps, search, smart views, installable PWA with offline reads | 06–10 | Sprint 1 |
 | 3 | [Collaboration and task depth](00-mission-03-sprint.md) | Roles, invites, shared-list polling, recurrence, private attachments | 11–15 | Sprint 2 |
 | 4 | [Migration and offline continuity](00-mission-04-sprint.md) | Resumable Graph import with attachments/recurrence, offline write queue, conflict review | 16–20 | Sprint 3 |
 | 5 | [Launch hardening](00-mission-05-sprint.md) | Export, account deletion, abuse guardrails, accessibility/performance, observability/legal/launch | 21–25 | Sprint 4 |
