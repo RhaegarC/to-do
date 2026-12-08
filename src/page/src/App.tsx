@@ -1,9 +1,12 @@
 import type { AccountInfo } from "@azure/msal-browser";
+import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
+import { useRegisterSW } from "virtual:pwa-register/react";
 import {
   ArrowDown,
   ArrowUp,
   Calendar,
   Check,
+  Download,
   GripVertical,
   ListChecks,
   Loader2,
@@ -61,9 +64,10 @@ import {
   signOut,
 } from "./auth/msal";
 import { uuidv7 } from "../../shared/ids";
-import { fetchView, addToMyDay, removeFromMyDay, type SmartView } from "./api/views";
+import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
 import { sortKeyBetween } from "../../shared/lists";
+import { cacheKeys, clearPersistedCache, readLastSynced, writeLastSynced } from "./query";
 
 type MeResponse = {
   user: {
@@ -82,6 +86,11 @@ type MeResponse = {
 
 type DialogState = { kind: "rename"; list: ApiList } | null;
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
 type ViewGroupState = {
   key: string;
   label: string;
@@ -95,6 +104,37 @@ const smartViews: Array<{ id: SmartView; label: string; Icon: typeof Sun }> = [
   { id: "tasks", label: "Tasks", Icon: ListChecks },
   { id: "completed", label: "Completed", Icon: Check },
 ];
+
+function PwaBanner({
+  message,
+  actionLabel,
+  onAction,
+  onDismiss,
+}: {
+  message: string;
+  actionLabel: string;
+  onAction: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="fixed inset-x-4 bottom-4 z-[70] mx-auto flex max-w-lg items-center gap-3 rounded-sm bg-[#323130] px-4 py-3 text-sm text-white shadow-2xl dark:bg-[#f3f2f1] dark:text-[#1b1a19]">
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        className="min-h-8 flex-none rounded-sm bg-[#2564cf] px-3 text-xs font-semibold text-white"
+        onClick={onAction}
+      >
+        {actionLabel}
+      </button>
+      <button
+        className="grid size-7 flex-none place-items-center rounded-sm hover:bg-white/15 dark:hover:bg-black/10"
+        onClick={onDismiss}
+        aria-label="Dismiss"
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -218,6 +258,25 @@ function localTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
+function formatLastSynced(value: string | null): string {
+  if (!value) {
+    return "not yet";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "not yet";
+  }
+
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function localDateValue(offsetDays = 0): string {
   const date = new Date();
   date.setDate(date.getDate() + offsetDays);
@@ -230,6 +289,8 @@ function localDateValue(offsetDays = 0): string {
 }
 
 export default function App() {
+  const queryClient = useQueryClient();
+  const isRestoring = useIsRestoring();
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -237,6 +298,41 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [offline, setOffline] = useState(() => !navigator.onLine);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const {
+    needRefresh: [needRefresh, setNeedRefresh],
+    offlineReady: [offlineReady, setOfflineReady],
+    updateServiceWorker,
+  } = useRegisterSW();
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setOffline(false);
+      setReloadKey((value) => value + 1);
+    };
+    const handleOffline = () => setOffline(true);
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener("beforeinstallprompt", handleInstallPrompt);
+
+    return () => window.removeEventListener("beforeinstallprompt", handleInstallPrompt);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -267,11 +363,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!account || !apiBaseUrl) {
+    if (!account || !apiBaseUrl || isRestoring) {
       return;
     }
 
+    const accountKey = account.homeAccountId;
+    const keys = cacheKeys(accountKey);
+    const cachedMe = queryClient.getQueryData<MeResponse>(keys.me);
+    const cachedLists = queryClient.getQueryData<ApiList[]>(keys.lists) ?? [];
     let active = true;
+
+    if (offline) {
+      if (cachedMe) {
+        setMe(cachedMe);
+        setToken(null);
+        setLists(sortLists(cachedLists));
+        setLastSyncedAt(readLastSynced(accountKey));
+        setError(null);
+      } else {
+        setError("No saved data is available offline. Reconnect and try again.");
+      }
+
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -287,12 +402,19 @@ export default function App() {
         }
 
         const meBody = (await meResponse.json()) as MeResponse;
-        const nextLists = await fetchLists(accessToken);
+        const nextLists = sortLists(await fetchLists(accessToken));
 
         if (active) {
+          const now = new Date().toISOString();
+
           setToken(accessToken);
           setMe(meBody);
-          setLists(sortLists(nextLists));
+          setLists(nextLists);
+          queryClient.setQueryData(keys.me, meBody);
+          queryClient.setQueryData(keys.lists, nextLists);
+          writeLastSynced(accountKey, now);
+          setLastSyncedAt(now);
+          setOffline(false);
         }
       })
       .catch(() => {
@@ -309,11 +431,13 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [account, reloadKey]);
+  }, [account, isRestoring, offline, queryClient, reloadKey]);
 
   const consent = account?.tenantId && error ? adminConsentUrl(account.tenantId) : null;
 
   async function handleSignOut() {
+    await clearPersistedCache();
+
     if (account) {
       await signOut(account);
     }
@@ -322,6 +446,42 @@ export default function App() {
     setMe(null);
     setToken(null);
     setLists([]);
+    setLastSyncedAt(null);
+  }
+
+  const updateLists: Dispatch<SetStateAction<ApiList[]>> = (action) => {
+    setLists((current) => {
+      const next = typeof action === "function" ? action(current) : action;
+
+      if (account) {
+        queryClient.setQueryData(cacheKeys(account.homeAccountId).lists, next);
+      }
+
+      return next;
+    });
+  };
+
+  function markSynced() {
+    if (!account) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    writeLastSynced(account.homeAccountId, now);
+    setLastSyncedAt(now);
+  }
+
+  async function installApp() {
+    if (!installPrompt) {
+      return;
+    }
+
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+
+    if (choice.outcome === "accepted") {
+      setInstallPrompt(null);
+    }
   }
 
   if (!isAuthConfigured) {
@@ -387,7 +547,7 @@ export default function App() {
     );
   }
 
-  if (!me || !token) {
+  if (!me || (!token && !offline)) {
     return (
       <Shell>
         <p className="text-sm text-[#a65349]">{error ?? "We could not load your account."}</p>
@@ -420,17 +580,51 @@ export default function App() {
     );
   }
 
+  const accountKey = account.homeAccountId;
+
   return (
-    <Workspace
-      account={account}
-      me={me}
-      token={token}
-      lists={lists}
-      setLists={setLists}
-      onSignOut={() => {
-        handleSignOut().catch(() => setError("Sign-out could not be completed."));
-      }}
-    />
+    <>
+      <Workspace
+        account={account}
+        me={me}
+        token={token ?? ""}
+        lists={lists}
+        setLists={updateLists}
+        accountKey={accountKey}
+        offline={offline}
+        lastSyncedAt={lastSyncedAt}
+        onSynced={markSynced}
+        installAvailable={Boolean(installPrompt)}
+        onInstall={() => {
+          installApp().catch(() => {
+            // The install prompt can be dismissed by the browser.
+          });
+        }}
+        onSignOut={() => {
+          handleSignOut().catch(() => setError("Sign-out could not be completed."));
+        }}
+      />
+
+      {needRefresh && (
+        <PwaBanner
+          message="A new version of ToDo is available."
+          actionLabel="Reload"
+          onAction={() => {
+            void updateServiceWorker(true);
+          }}
+          onDismiss={() => setNeedRefresh(false)}
+        />
+      )}
+
+      {offlineReady && (
+        <PwaBanner
+          message="ToDo is ready to open offline."
+          actionLabel="Dismiss"
+          onAction={() => setOfflineReady(false)}
+          onDismiss={() => setOfflineReady(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -440,14 +634,40 @@ type WorkspaceProps = {
   token: string;
   lists: ApiList[];
   setLists: Dispatch<SetStateAction<ApiList[]>>;
+  accountKey: string;
+  offline: boolean;
+  lastSyncedAt: string | null;
+  onSynced: () => void;
+  installAvailable: boolean;
+  onInstall: () => void;
   onSignOut: () => void;
 };
 
-function Workspace({ account, me, token, lists, setLists, onSignOut }: WorkspaceProps) {
+function Workspace({
+  account,
+  me,
+  token,
+  lists,
+  setLists,
+  accountKey,
+  offline,
+  lastSyncedAt,
+  onSynced,
+  installAvailable,
+  onInstall,
+  onSignOut,
+}: WorkspaceProps) {
+  const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(
     me.settings.defaultListId ?? lists[0]?.id ?? null,
   );
-  const [activeView, setActiveView] = useState<SmartView | null>(null);
+  const [activeView, setActiveView] = useState<SmartView | null>(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    return smartViews.some((entry) => entry.id === view) ? (view as SmartView) : null;
+  });
+  const [focusNewTask, setFocusNewTask] = useState(
+    () => new URLSearchParams(window.location.search).get("newTask") === "1",
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApiList | null>(null);
@@ -458,7 +678,8 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [focusListNameId, setFocusListNameId] = useState<string | null>(null);
-  const [tasks, setTasks] = useState<ApiTask[]>([]);
+  const [tasks, setTasksState] = useState<ApiTask[]>([]);
+  const [tasksHydrated, setTasksHydrated] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -485,12 +706,25 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const canWrite = Boolean(selected && !activeView && selected.role !== "viewer");
+  const canWrite = Boolean(
+    selected && !activeView && !offline && selected.role !== "viewer",
+  );
   const selectedTaskCanWrite = selectedTask
-    ? selectedTask.listRole
-      ? selectedTask.listRole !== "viewer"
-      : canWrite
+    ? !offline &&
+      (selectedTask.listRole ? selectedTask.listRole !== "viewer" : canWrite)
     : false;
+
+  function setTasks(action: SetStateAction<ApiTask[]>) {
+    setTasksState((current) => {
+      const next = typeof action === "function" ? action(current) : action;
+
+      if (tasksHydrated && selectedId && !activeView) {
+        queryClient.setQueryData(cacheKeys(accountKey).tasks(selectedId), next);
+      }
+
+      return next;
+    });
+  }
   const openTasks = tasks.filter((task) => !task.completedAt);
   const completedTasks = tasks.filter((task) => task.completedAt);
   const activeViewLabel = smartViews.find((view) => view.id === activeView)?.label;
@@ -539,22 +773,48 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       return;
     }
 
+    const cacheKey = cacheKeys(accountKey).tasks(selectedId);
+
+    setTasksState([]);
+    setTasksHydrated(false);
+    setSelectedTaskId(null);
+    setTasksError(null);
+
+    if (offline) {
+      const cached = queryClient.getQueryData<ApiTask[]>(cacheKey);
+
+      setTasksState(cached ? sortTasks(cached) : []);
+      setTasksHydrated(true);
+      setTasksLoading(false);
+      return;
+    }
+
     let active = true;
 
-    setTasks([]);
     setTasksLoading(true);
-    setTasksError(null);
-    setSelectedTaskId(null);
 
     fetchTasks(token, selectedId, "all")
       .then((next) => {
         if (active) {
-          setTasks(sortTasks(next));
+          const sorted = sortTasks(next);
+
+          setTasksState(sorted);
+          setTasksHydrated(true);
+          queryClient.setQueryData(cacheKey, sorted);
+          onSynced();
         }
       })
       .catch((error) => {
         if (active) {
-          setTasksError(formatApiError(error));
+          const cached = queryClient.getQueryData<ApiTask[]>(cacheKey);
+
+          if (cached) {
+            setTasksState(sortTasks(cached));
+            setTasksHydrated(true);
+            setTasksError("Showing saved data. Reconnect to refresh.");
+          } else {
+            setTasksError(formatApiError(error));
+          }
         }
       })
       .finally(() => {
@@ -566,7 +826,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     return () => {
       active = false;
     };
-  }, [activeView, searchOpen, selectedId, token]);
+  }, [accountKey, activeView, offline, queryClient, searchOpen, selectedId, token]);
 
   function applyViewResponse(
     response: Awaited<ReturnType<typeof fetchView>>,
@@ -617,24 +877,50 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       return;
     }
 
-    let active = true;
+    const cacheKey = cacheKeys(accountKey).view(activeView);
 
-    setTasks([]);
+    setTasksState([]);
+    setTasksHydrated(false);
     setViewGroups([]);
     setViewNextCursor(null);
     setViewError(null);
-    setViewLoading(true);
     setSelectedTaskId(null);
+
+    if (offline) {
+      const cached = queryClient.getQueryData<ViewResponse>(cacheKey);
+
+      if (cached) {
+        applyViewResponse(cached);
+      } else {
+        setViewError("No saved data is available for this view offline.");
+      }
+
+      setViewLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    setViewLoading(true);
 
     fetchView(token, activeView)
       .then((response) => {
         if (active) {
           applyViewResponse(response);
+          queryClient.setQueryData(cacheKey, response);
+          onSynced();
         }
       })
       .catch((error) => {
         if (active) {
-          setViewError(formatApiError(error));
+          const cached = queryClient.getQueryData<ViewResponse>(cacheKey);
+
+          if (cached) {
+            applyViewResponse(cached);
+            setViewError("Showing saved data. Reconnect to refresh.");
+          } else {
+            setViewError(formatApiError(error));
+          }
         }
       })
       .finally(() => {
@@ -646,7 +932,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     return () => {
       active = false;
     };
-  }, [activeView, token]);
+  }, [accountKey, activeView, offline, queryClient, token]);
 
   useEffect(() => {
     if (!searchOpen) {
@@ -722,9 +1008,11 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     }
 
     try {
-      applyViewResponse(await fetchView(token, activeView), {
-        preserveSelection: true,
-      });
+      const response = await fetchView(token, activeView);
+
+      applyViewResponse(response, { preserveSelection: true });
+      queryClient.setQueryData(cacheKeys(accountKey).view(activeView), response);
+      onSynced();
     } catch (error) {
       setViewError(formatApiError(error));
     }
@@ -779,7 +1067,10 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   }
 
   async function createNewList() {
-    if (creating) {
+    if (creating || offline) {
+      if (offline) {
+        setActionError("You're offline. Reconnect to create a list.");
+      }
       return;
     }
 
@@ -803,6 +1094,11 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   }
 
   async function renameList(list: ApiList, name: string) {
+    if (offline) {
+      setActionError("You're offline. Reconnect to rename a list.");
+      throw new Error("offline");
+    }
+
     try {
       await persistListUpdate(list, { expectedVersion: list.version, name });
       setFocusListNameId(null);
@@ -816,10 +1112,20 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   }
 
   async function makeDefault(list: ApiList) {
+    if (offline) {
+      setActionError("You're offline. Reconnect to change the default list.");
+      return;
+    }
+
     await persistListUpdate(list, { expectedVersion: list.version, isDefault: true });
   }
 
   async function removeList(list: ApiList) {
+    if (offline) {
+      setActionError("You're offline. Reconnect to delete a list.");
+      return;
+    }
+
     setBusy(true);
     setActionError(null);
 
@@ -841,7 +1147,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   }
 
   async function moveList(list: ApiList, target: ApiList) {
-    if (list.id === target.id) {
+    if (offline || list.id === target.id) {
       return;
     }
 
@@ -970,6 +1276,11 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   }
 
   async function toggleMyDay(task: ApiTask) {
+    if (offline) {
+      setTasksError("You're offline. My Day changes need a connection.");
+      return;
+    }
+
     const inMyDay = myDayTaskIds.has(task.id);
 
     try {
@@ -1002,7 +1313,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
 
     const title = newTask.trim();
 
-    if (!title || !selected || !canWrite) {
+    if (!title || !selected || !canWrite || offline) {
       return;
     }
 
@@ -1211,6 +1522,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
                 : "text-[#605e5c] dark:text-[#c8c6c4]"
             }`}
             onClick={openSearch}
+            disabled={offline}
             aria-label="Search tasks"
             title="Search tasks"
           >
@@ -1281,6 +1593,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               canMoveUp={index > 0}
               canMoveDown={index < lists.length - 1}
               openMenuUp={index >= lists.length - 3}
+              readOnly={offline}
               onSelect={() => {
                 setSearchOpen(false);
                 setActiveView(null);
@@ -1347,12 +1660,22 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           )}
         </nav>
 
+        {installAvailable && (
+          <button
+            className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] dark:border-[#3b3a39] dark:text-[#69a7ff]"
+            onClick={onInstall}
+          >
+            <Download className="size-[18px]" aria-hidden="true" />
+            Install app
+          </button>
+        )}
+
         <button
           className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-wait disabled:opacity-60 dark:border-[#3b3a39] dark:text-[#69a7ff]"
           onClick={() => {
             void createNewList();
           }}
-          disabled={creating}
+          disabled={creating || offline}
         >
           {creating ? (
             <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
@@ -1434,6 +1757,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
                   key={selected.id}
                   list={selected}
                   shouldFocus={focusListNameId === selected.id}
+                  readOnly={offline}
                   onFocusHandled={() => setFocusListNameId(null)}
                   onSave={(name) => renameList(selected, name)}
                 />
@@ -1503,6 +1827,19 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
+            </div>
+          )}
+
+          {offline && (
+            <div className="mb-4 rounded-sm border border-[#e7c46a]/50 bg-[#fff4d6]/95 px-3 py-2.5 text-xs text-[#6b5200] shadow-sm dark:border-[#6b5a2a] dark:bg-[#3a321c]/95 dark:text-[#f3d98b]">
+              <strong className="font-semibold">Offline.</strong> Showing saved data from{" "}
+              {formatLastSynced(lastSyncedAt)}. Changes are disabled until you reconnect.
+            </div>
+          )}
+
+          {offline && selected && selected.role !== "owner" && (
+            <div className="mb-4 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2.5 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
+              This shared list is read-only while you are offline.
             </div>
           )}
 
@@ -1776,10 +2113,12 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               className="min-w-0 flex-1 bg-transparent text-sm text-[#323130] placeholder:text-[#868a83] dark:text-[#f3f2f1]"
               value={newTask}
               onChange={(event) => setNewTask(event.target.value)}
+              onFocus={() => setFocusNewTask(false)}
               placeholder="Add a task"
               aria-label="New task title"
               maxLength={1_000}
               disabled={addingTask}
+              autoFocus={focusNewTask}
             />
           </form>
         )}
@@ -1791,6 +2130,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
           listName={selectedTask.listName ?? selected?.name ?? activeViewLabel ?? "Tasks"}
           canWrite={selectedTaskCanWrite}
           myDay={myDayTaskIds.has(selectedTask.id)}
+          myDayDisabled={offline}
           onClose={() => setSelectedTaskId(null)}
           onPatch={async (update) => {
             await patchTask(selectedTask, update);
@@ -1843,11 +2183,13 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
 function EditableListTitle({
   list,
   shouldFocus,
+  readOnly,
   onFocusHandled,
   onSave,
 }: {
   list: ApiList;
   shouldFocus: boolean;
+  readOnly: boolean;
   onFocusHandled: () => void;
   onSave: (name: string) => Promise<void>;
 }) {
@@ -1920,6 +2262,7 @@ function EditableListTitle({
         }
       }}
       maxLength={200}
+      readOnly={readOnly}
       aria-label="List name"
       spellCheck={false}
     />
@@ -2114,6 +2457,7 @@ type TaskDetailProps = {
   listName: string;
   canWrite: boolean;
   myDay: boolean;
+  myDayDisabled: boolean;
   onClose: () => void;
   onPatch: (update: Omit<TaskUpdate, "expectedVersion">) => Promise<void>;
   onToggleComplete: () => Promise<void>;
@@ -2134,6 +2478,7 @@ function TaskDetail({
   listName,
   canWrite,
   myDay,
+  myDayDisabled,
   onClose,
   onPatch,
   onToggleComplete,
@@ -2412,6 +2757,7 @@ function TaskDetail({
           onClick={() => {
             void onToggleMyDay();
           }}
+          disabled={myDayDisabled}
           aria-pressed={myDay}
         >
           <Sun className="size-5 flex-none" aria-hidden="true" />
@@ -2693,6 +3039,7 @@ type ListNavItemProps = {
   canMoveUp: boolean;
   canMoveDown: boolean;
   openMenuUp: boolean;
+  readOnly: boolean;
   onSelect: () => void;
   onToggleMenu: () => void;
   onCloseMenu: () => void;
@@ -2717,6 +3064,7 @@ function ListNavItem({
   canMoveUp,
   canMoveDown,
   openMenuUp,
+  readOnly,
   onSelect,
   onToggleMenu,
   onCloseMenu,
@@ -2739,8 +3087,12 @@ function ListNavItem({
       } ${dragging ? "opacity-50" : ""} ${
         dragOver ? "ring-2 ring-[#2564cf]/40 ring-inset" : ""
       }`}
-      draggable
+      draggable={!readOnly}
       onDragStart={(event) => {
+        if (readOnly) {
+          event.preventDefault();
+          return;
+        }
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", list.id);
         onDragStart();
@@ -2782,19 +3134,21 @@ function ListNavItem({
         )}
       </button>
 
-      <button
-        className={`mr-1 grid size-8 flex-none place-items-center rounded-sm text-[#797775] opacity-0 hover:bg-black/5 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100 dark:text-[#c8c6c4] dark:hover:bg-white/10 ${
-          menuOpen ? "opacity-100" : ""
-        }`}
-        onClick={(event) => {
-          event.stopPropagation();
-          onToggleMenu();
-        }}
-        aria-label={`Actions for ${list.name}`}
-        aria-expanded={menuOpen}
-      >
-        <MoreHorizontal className="size-4" aria-hidden="true" />
-      </button>
+      {!readOnly && (
+        <button
+          className={`mr-1 grid size-8 flex-none place-items-center rounded-sm text-[#797775] opacity-0 hover:bg-black/5 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100 dark:text-[#c8c6c4] dark:hover:bg-white/10 ${
+            menuOpen ? "opacity-100" : ""
+          }`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleMenu();
+          }}
+          aria-label={`Actions for ${list.name}`}
+          aria-expanded={menuOpen}
+        >
+          <MoreHorizontal className="size-4" aria-hidden="true" />
+        </button>
+      )}
 
       {menuOpen && (
         <>
