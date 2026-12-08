@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Search as SearchIcon,
   Star,
   Sun,
   Trash2,
@@ -61,6 +62,7 @@ import {
 } from "./auth/msal";
 import { uuidv7 } from "../../shared/ids";
 import { fetchView, addToMyDay, removeFromMyDay, type SmartView } from "./api/views";
+import { searchTasks, type SearchResult, type SearchState } from "./api/search";
 import { sortKeyBetween } from "../../shared/lists";
 
 type MeResponse = {
@@ -472,6 +474,13 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
   const [myDayTaskIds, setMyDayTaskIds] = useState<Set<string>>(() => new Set());
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchState, setSearchState] = useState<SearchState>("all");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
@@ -508,7 +517,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             : "Create a task in a list to see it here.";
 
   useEffect(() => {
-    if (activeView) {
+    if (activeView || searchOpen) {
       return;
     }
 
@@ -519,10 +528,10 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     const fallback =
       lists.find((list) => list.id === me.settings.defaultListId) ?? lists[0] ?? null;
     setSelectedId(fallback?.id ?? null);
-  }, [activeView, lists, me.settings.defaultListId, selectedId]);
+  }, [activeView, lists, me.settings.defaultListId, searchOpen, selectedId]);
 
   useEffect(() => {
-    if (activeView || !selectedId) {
+    if (activeView || searchOpen || !selectedId) {
       setTasks([]);
       setSelectedTaskId(null);
       setTasksError(null);
@@ -557,7 +566,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     return () => {
       active = false;
     };
-  }, [activeView, selectedId, token]);
+  }, [activeView, searchOpen, selectedId, token]);
 
   function applyViewResponse(
     response: Awaited<ReturnType<typeof fetchView>>,
@@ -639,6 +648,74 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     };
   }, [activeView, token]);
 
+  useEffect(() => {
+    if (!searchOpen) {
+      setSearchResults([]);
+      setSearchNextCursor(null);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+
+    const query = searchQuery.trim();
+
+    if (query.length < 2) {
+      setSearchResults([]);
+      setSearchNextCursor(null);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchLoading(true);
+      setSearchError(null);
+
+      searchTasks(token, query, searchState)
+        .then((response) => {
+          if (active) {
+            setSearchResults(response.results);
+            setSearchNextCursor(response.nextCursor);
+          }
+        })
+        .catch((error) => {
+          if (active) {
+            setSearchError(formatApiError(error));
+          }
+        })
+        .finally(() => {
+          if (active) {
+            setSearchLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchOpen, searchQuery, searchState, token]);
+
+  async function loadMoreSearch() {
+    const query = searchQuery.trim();
+
+    if (!query || !searchNextCursor) {
+      return;
+    }
+
+    setSearchLoading(true);
+    try {
+      const response = await searchTasks(token, query, searchState, searchNextCursor);
+      setSearchResults((current) => [...current, ...response.results]);
+      setSearchNextCursor(response.nextCursor);
+    } catch (error) {
+      setSearchError(formatApiError(error));
+    } finally {
+      setSearchLoading(false);
+    }
+  }
+
   async function refreshActiveView() {
     if (!activeView) {
       return;
@@ -713,6 +790,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
       const created = await createList(token, "Untitled list");
 
       setLists((current) => sortLists([...current, created]));
+      setSearchOpen(false);
       setActiveView(null);
       setSelectedId(created.id);
       setFocusListNameId(created.id);
@@ -964,6 +1042,15 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
     }
   }
 
+  function openSearch() {
+    setSearchOpen(true);
+    setActiveView(null);
+    setSelectedId(null);
+    setSelectedTaskId(null);
+    setMenuId(null);
+    setSidebarOpen(false);
+  }
+
   async function reorderTasks(task: ApiTask, target: ApiTask) {
     if (task.id === target.id || !canWrite) {
       return;
@@ -1118,6 +1205,18 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </span>
           </button>
           <button
+            className={`grid size-9 place-items-center rounded-sm hover:bg-[#e5efff] hover:text-[#2564cf] dark:hover:bg-[#263b5e] ${
+              searchOpen
+                ? "text-[#2564cf] dark:text-[#69a7ff]"
+                : "text-[#605e5c] dark:text-[#c8c6c4]"
+            }`}
+            onClick={openSearch}
+            aria-label="Search tasks"
+            title="Search tasks"
+          >
+            <SearchIcon className="size-[18px]" aria-hidden="true" />
+          </button>
+          <button
             className="grid size-9 place-items-center rounded-sm text-[#605e5c] hover:bg-[#e5efff] hover:text-[#2564cf] dark:text-[#c8c6c4] dark:hover:bg-[#263b5e]"
             onClick={onSignOut}
             aria-label="Sign out"
@@ -1147,6 +1246,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
                   : "text-[#5d625c] hover:bg-[#edebe9] hover:text-[#323130] dark:text-[#d2d0ce] dark:hover:bg-[#323130] dark:hover:text-white"
               }`}
               onClick={() => {
+                setSearchOpen(false);
                 setActiveView(id);
                 setSelectedId(null);
                 setSelectedTaskId(null);
@@ -1182,6 +1282,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               canMoveDown={index < lists.length - 1}
               openMenuUp={index >= lists.length - 3}
               onSelect={() => {
+                setSearchOpen(false);
                 setActiveView(null);
                 setSelectedId(list.id);
                 setSelectedTaskId(null);
@@ -1277,37 +1378,83 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </button>
             <span className="text-sm text-white/80">{lists.length}</span>
           </div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/70">
-            {activeView ? "Smart view" : "Lists"}
-          </p>
-          {activeView ? (
-            <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
-              {activeViewLabel}
-            </h1>
-          ) : selected ? (
-            <EditableListTitle
-              key={selected.id}
-              list={selected}
-              shouldFocus={focusListNameId === selected.id}
-              onFocusHandled={() => setFocusListNameId(null)}
-              onSave={(name) => renameList(selected, name)}
-            />
+          {searchOpen ? (
+            <>
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/70">
+                  Search
+                </p>
+                <button
+                  className="grid size-8 place-items-center rounded-sm text-white/80 hover:bg-white/15"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Close search"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+              <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                Search
+              </h1>
+              <div className="mt-3 flex items-center gap-2">
+                <div className="flex min-h-10 flex-1 items-center gap-2 rounded-sm bg-white/95 px-3 dark:bg-[#292929]">
+                  <SearchIcon className="size-4 flex-none text-[#797775]" aria-hidden="true" />
+                  <input
+                    className="min-w-0 flex-1 bg-transparent text-sm text-[#323130] placeholder:text-[#868a83] dark:text-[#f3f2f1]"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search tasks"
+                    aria-label="Search tasks"
+                    autoFocus
+                    maxLength={100}
+                  />
+                </div>
+                <select
+                  className="h-10 rounded-sm border border-white/30 bg-white/95 px-2 text-xs text-[#323130] dark:bg-[#292929] dark:text-[#f3f2f1]"
+                  value={searchState}
+                  onChange={(event) => setSearchState(event.target.value as SearchState)}
+                  aria-label="Filter search results"
+                >
+                  <option value="all">All</option>
+                  <option value="open">Open</option>
+                  <option value="completed">Completed</option>
+                </select>
+              </div>
+            </>
           ) : (
-            <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
-              Your lists
-            </h1>
+            <>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/70">
+                {activeView ? "Smart view" : "Lists"}
+              </p>
+              {activeView ? (
+                <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                  {activeViewLabel}
+                </h1>
+              ) : selected ? (
+                <EditableListTitle
+                  key={selected.id}
+                  list={selected}
+                  shouldFocus={focusListNameId === selected.id}
+                  onFocusHandled={() => setFocusListNameId(null)}
+                  onSave={(name) => renameList(selected, name)}
+                />
+              ) : (
+                <h1 className="mt-1 text-2xl font-semibold text-white drop-shadow-sm max-md:text-[34px]">
+                  Your lists
+                </h1>
+              )}
+              <p className="mt-1 text-[13px] text-white/85">
+                {activeView
+                  ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`
+                  : selected
+                    ? selected.isDefault
+                      ? "Default list"
+                      : "Personal list"
+                    : lists.length
+                      ? "Choose a list to get started"
+                      : "Create a list to get started"}
+              </p>
+            </>
           )}
-          <p className="mt-1 text-[13px] text-white/85">
-            {activeView
-              ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`
-              : selected
-                ? selected.isDefault
-                  ? "Default list"
-                  : "Personal list"
-                : lists.length
-                  ? "Choose a list to get started"
-                  : "Create a list to get started"}
-          </p>
         </header>
 
         <div className="relative z-10 min-h-0 flex-1 overflow-y-auto px-10 pb-8 max-md:px-4">
@@ -1343,7 +1490,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
-          {viewError && (
+          {!searchOpen && viewError && (
             <div
               className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
               role="alert"
@@ -1359,14 +1506,78 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
-          {activeView && viewLoading && tasks.length === 0 && (
+          {searchOpen && (
+            <div className="w-full">
+              {searchError && (
+                <div
+                  className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-[#a65349]/95 px-3 py-2.5 text-sm text-white shadow-sm"
+                  role="alert"
+                >
+                  <span>{searchError}</span>
+                  <button
+                    className="grid size-5 flex-none place-items-center rounded-sm hover:bg-white/15"
+                    onClick={() => setSearchError(null)}
+                    aria-label="Dismiss search error"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              {searchQuery.trim().length < 2 && (
+                <p className="mt-10 text-center text-sm text-white/75">
+                  Type at least two characters to search your lists.
+                </p>
+              )}
+
+              {searchQuery.trim().length >= 2 && searchLoading && searchResults.length === 0 && (
+                <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  Searching…
+                </p>
+              )}
+
+              {searchQuery.trim().length >= 2 &&
+                !searchLoading &&
+                !searchError &&
+                searchResults.length === 0 && (
+                  <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
+                    <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
+                      <SearchIcon className="size-7" aria-hidden="true" />
+                    </span>
+                    <h2 className="mt-4 text-[19px] font-semibold">No results</h2>
+                    <p className="mt-1 text-xs text-white/75">
+                      Try a different title or note.
+                    </p>
+                  </div>
+                )}
+
+              {searchResults.map((result) => (
+                <SearchResultRow key={result.id} result={result} />
+              ))}
+
+              {searchNextCursor && (
+                <button
+                  className="mx-auto mb-4 mt-3 block min-h-9 rounded-sm bg-white/95 px-4 text-xs font-semibold text-[#2564cf] shadow-sm disabled:opacity-60 dark:bg-[#292929] dark:text-[#69a7ff]"
+                  onClick={() => {
+                    void loadMoreSearch();
+                  }}
+                  disabled={searchLoading}
+                >
+                  {searchLoading ? "Loading…" : "Load more"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {!searchOpen && activeView && viewLoading && tasks.length === 0 && (
             <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
               Loading {activeViewLabel?.toLowerCase()}…
             </p>
           )}
 
-          {activeView && !viewLoading && !viewError && viewGroups.length === 0 && (
+          {!searchOpen && activeView && !viewLoading && !viewError && viewGroups.length === 0 && (
             <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
               <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
                 <ListChecks className="size-7" aria-hidden="true" />
@@ -1376,7 +1587,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
-          {activeView &&
+          {!searchOpen && activeView &&
             viewGroups.map((group) => (
               <div key={group.key} className="mb-4">
                 <h2 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-[0.08em] text-white/75">
@@ -1414,7 +1625,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
               </div>
             ))}
 
-          {activeView === "completed" && viewNextCursor && (
+          {!searchOpen && activeView === "completed" && viewNextCursor && (
             <button
               className="mx-auto mb-4 block min-h-9 rounded-sm bg-white/95 px-4 text-xs font-semibold text-[#2564cf] shadow-sm disabled:opacity-60 dark:bg-[#292929] dark:text-[#69a7ff]"
               onClick={() => {
@@ -1426,7 +1637,7 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </button>
           )}
 
-          {!selected && !activeView && (
+          {!searchOpen && !selected && !activeView && (
             <div className="mx-auto mt-16 max-w-lg px-4 text-center text-white/90">
               <span className="mx-auto grid size-[60px] place-items-center rounded-[19px] bg-[#e5efff] text-[#2564cf] dark:bg-[#263b5e] dark:text-[#69a7ff]">
                 <ListChecks className="size-7" aria-hidden="true" />
@@ -1442,14 +1653,14 @@ function Workspace({ account, me, token, lists, setLists, onSignOut }: Workspace
             </div>
           )}
 
-          {selected && tasksLoading && (
+          {!searchOpen && selected && tasksLoading && (
             <p className="flex items-center justify-center gap-2 py-10 text-xs text-white/75">
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
               Loading tasks…
             </p>
           )}
 
-          {selected && !tasksLoading && (
+          {!searchOpen && selected && !tasksLoading && (
             <div className="w-full">
               {openTasks.map((task) => (
                 <TaskRow
@@ -1848,6 +2059,52 @@ function TaskRow({
           aria-hidden="true"
         />
       )}
+    </article>
+  );
+}
+
+function SearchResultRow({ result }: { result: SearchResult }) {
+  const completed = Boolean(result.completedAt);
+
+  return (
+    <article className="mb-1.5 rounded-sm border border-transparent bg-white p-3 shadow-sm dark:bg-[#292929]">
+      <div className="flex items-start justify-between gap-3">
+        <strong
+          className={`min-w-0 flex-1 truncate text-sm font-semibold ${
+            completed
+              ? "text-[#9a9d97] line-through dark:text-[#a19f9d]"
+              : "text-[#343733] dark:text-[#f3f2f1]"
+          }`}
+        >
+          {result.title}
+        </strong>
+        {result.importance === "high" && (
+          <Star className="size-4 flex-none text-[#ad8133]" fill="currentColor" aria-hidden="true" />
+        )}
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[11px] text-[#797775] dark:text-[#b3b0ad]">
+        <span className="font-semibold text-[#2564cf] dark:text-[#69a7ff]">
+          {result.listName}
+        </span>
+        {result.dueAt && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="flex items-center gap-1">
+              <Calendar className="size-3" aria-hidden="true" />
+              {formatDueDate(result.dueAt)}
+            </span>
+          </>
+        )}
+        {completed && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>Completed</span>
+          </>
+        )}
+      </div>
+      <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[#797775] dark:text-[#c8c6c4]">
+        {result.snippet}
+      </p>
     </article>
   );
 }
