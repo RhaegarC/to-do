@@ -66,6 +66,8 @@ import {
 import { uuidv7 } from "../../shared/ids";
 import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
 import MembersDialog from "./MembersDialog";
+import { fetchMyInvites, type PendingInvite } from "./api/invites";
+import InvitePage from "./InvitePage";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
 import { sortKeyBetween } from "../../shared/lists";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
@@ -307,6 +309,10 @@ export default function App() {
     offlineReady: [offlineReady, setOfflineReady],
     updateServiceWorker,
   } = useRegisterSW();
+  const inviteToken = (() => {
+    const match = window.location.pathname.match(/^\/invite\/([^/]+)$/);
+    return match ? decodeURIComponent(match[1]) : sessionStorage.getItem("todo-invite-token");
+  })();
 
   useEffect(() => {
     const handleOnline = () => {
@@ -364,7 +370,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!account || !apiBaseUrl || isRestoring) {
+    if (!account || !apiBaseUrl || isRestoring || inviteToken) {
       return;
     }
 
@@ -432,7 +438,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [account, isRestoring, offline, queryClient, reloadKey]);
+  }, [account, inviteToken, isRestoring, offline, queryClient, reloadKey]);
 
   const consent = account?.tenantId && error ? adminConsentUrl(account.tenantId) : null;
 
@@ -483,6 +489,10 @@ export default function App() {
     if (choice.outcome === "accepted") {
       setInstallPrompt(null);
     }
+  }
+
+  if (inviteToken) {
+    return <InvitePage token={inviteToken} account={account} />;
   }
 
   if (!isAuthConfigured) {
@@ -696,6 +706,7 @@ function Workspace({
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
   const [myDayTaskIds, setMyDayTaskIds] = useState<Set<string>>(() => new Set());
+  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchState, setSearchState] = useState<SearchState>("all");
@@ -751,6 +762,28 @@ function Workspace({
           : activeView === "completed"
             ? "Completed tasks will appear here."
             : "Create a task in a list to see it here.";
+
+  useEffect(() => {
+    if (offline) {
+      return;
+    }
+
+    let active = true;
+
+    fetchMyInvites(token)
+      .then((next) => {
+        if (active) {
+          setPendingInvites(next);
+        }
+      })
+      .catch(() => {
+        // Pending invites are advisory; do not block the workspace.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [offline, token]);
 
   useEffect(() => {
     if (activeView || searchOpen) {
@@ -1605,6 +1638,20 @@ function Workspace({
           ))}
         </nav>
 
+        {pendingInvites.length > 0 && (
+          <div className="mt-3 rounded-sm border border-[#c7dcfa] bg-[#e5efff] px-2.5 py-2 text-[#1d4f9f] dark:border-[#35598d] dark:bg-[#263b5e] dark:text-[#a9c9f7]">
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em]">
+              Pending invitations
+            </p>
+            {pendingInvites.slice(0, 3).map((invite) => (
+              <p key={invite.id} className="mt-1 truncate text-[11px]">
+                {invite.listName} · {invite.inviterName}
+              </p>
+            ))}
+            <p className="mt-1 text-[10px] opacity-80">Open your invite email to join.</p>
+          </div>
+        )}
+
         <div className="mt-4 flex items-center justify-between px-2.5">
           <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#999c96]">
             Lists
@@ -1814,7 +1861,7 @@ function Workspace({
                         ? "Default list"
                         : selected.role === "owner"
                           ? "Personal list"
-                          : `${selected.role === "editor" ? "Editor" : "Viewer"} access`
+                          : "Shared list"
                       : lists.length
                         ? "Choose a list to get started"
                         : "Create a list to get started"}
@@ -3197,14 +3244,11 @@ function ListNavItem({
         )}
         {list.role !== "owner" && (
           <span
-            className="flex flex-none items-center gap-1 text-[#797775] dark:text-[#a19f9d]"
-            title={`Shared list · ${list.role}`}
-            aria-label={`Shared list, ${list.role}`}
+            className="flex flex-none items-center text-[#797775] dark:text-[#a19f9d]"
+            title="Shared list"
+            aria-label="Shared list"
           >
             <Users className="size-4" aria-hidden="true" />
-            <span className="rounded bg-[#e4e8e3] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#6e7c72] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
-              {list.role}
-            </span>
           </span>
         )}
       </button>
