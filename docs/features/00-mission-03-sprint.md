@@ -22,7 +22,7 @@ can attach private files up to 25 MiB that only current list members can reach.
 | [11 — Memberships and roles](archive/sprint-3/11-memberships-and-roles.md) | `list_members`, permission matrix, member list, remove/leave, ownership transfer, IDOR enforcement. | 06, 07 | Archived |
 | [12 — Invitations and email](archive/sprint-3/12-invitations-and-email.md) | Invite creation, hashed 7-day token, Resend adapter, preview, acceptance, revoke/resend, enumeration-safe responses. | 11 | Archived |
 | [13 — Shared-list polling](archive/sprint-3/13-shared-list-polling.md) | ETag snapshots, visible-tab polling, focus refetch, 304 handling, membership-aware snapshots. | 11, 07 | Archived |
-| [14 — Recurrence engine](14-recurrence-engine.md) | RRULE series, `series_id`, unique occurrence, completion successor, DST handling, series delete, edit semantics, repeat UI. | 07 | Planned |
+| [14 — Recurrence engine](archive/sprint-3/14-recurrence-engine.md) | RRULE series, `series_id`, unique occurrence, completion successor, DST handling, series delete, edit semantics, repeat UI. | 07 | Archived |
 | [15 — Attachments and R2](15-attachments-and-r2.md) | Worker-proxied upload/download/delete, 25 MiB cap, 50/task, private R2, safe headers, cleanup, attachment UI. | 07 | Planned |
 
 ## Out of scope
