@@ -8,11 +8,10 @@ type Member = {
   userId: string;
   displayName: string;
   email: string | null;
-  role: "owner" | "editor" | "viewer";
+  role: "owner" | "editor";
   joinedAt: string;
 };
 type MembersBody = { members: Member[] };
-type MemberBody = { member: Member };
 type List = { id: string; name: string };
 type Task = { id: string };
 
@@ -98,14 +97,6 @@ describe("member API", () => {
     expect(
       (
         await request(outsider, `/api/v1/lists/${list.id}/members/missing-user`, {
-          method: "PATCH",
-          body: JSON.stringify({ role: "viewer" }),
-        })
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await request(outsider, `/api/v1/lists/${list.id}/members/missing-user`, {
           method: "DELETE",
         })
       ).status,
@@ -124,67 +115,20 @@ describe("member API", () => {
     ).toBe(404);
   });
 
-  it("shows role badges to members and enforces owner-only role changes", async () => {
+  it("shows owner and member access to every member", async () => {
     const owner = identity();
     const editorClaims = identity({ email: "editor@example.com" });
-    const viewerClaims = identity({ email: "viewer@example.com" });
+    const secondClaims = identity({ email: "second@example.com" });
     const editor = (await ensureUser(env.DB, editorClaims)).user;
-    const viewer = (await ensureUser(env.DB, viewerClaims)).user;
+    const second = (await ensureUser(env.DB, secondClaims)).user;
     const list = await createList(owner);
     await addMember(list.id, editor.id, "editor");
-    await addMember(list.id, viewer.id, "viewer");
+    await addMember(list.id, second.id, "editor");
 
-    const listMembers = await members(viewerClaims, list.id);
+    const listMembers = await members(editorClaims, list.id);
     expect(listMembers.members).toHaveLength(3);
     expect(listMembers.members[0]?.role).toBe("owner");
-
-    const changed = await request(
-      owner,
-      `/api/v1/lists/${list.id}/members/${viewer.id}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({ role: "editor" }),
-      },
-    );
-    const changedBody = (await changed.json()) as MemberBody;
-    expect(changed.status).toBe(200);
-    expect(changedBody.member.role).toBe("editor");
-
-    const editorAttempt = await request(
-      editorClaims,
-      `/api/v1/lists/${list.id}/members/${viewer.id}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({ role: "viewer" }),
-      },
-    );
-    expect(editorAttempt.status).toBe(403);
-
-    const ownerChange = await request(
-      owner,
-      `/api/v1/lists/${list.id}/members/${owner.oid}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({ role: "editor" }),
-      },
-    );
-    expect(ownerChange.status).toBe(404);
-
-    const ownerRow = await env.DB.prepare(
-      "SELECT user_id FROM list_members WHERE list_id = ? AND role = 'owner'",
-    )
-      .bind(list.id)
-      .first<{ user_id: string }>();
-
-    const changeOwnerRole = await request(
-      owner,
-      `/api/v1/lists/${list.id}/members/${ownerRow?.user_id}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({ role: "editor" }),
-      },
-    );
-    expect(changeOwnerRole.status).toBe(422);
+    expect(listMembers.members.filter((member) => member.role === "editor")).toHaveLength(2);
   });
 
   it("removes a member immediately without deleting the list or tasks", async () => {
@@ -233,23 +177,23 @@ describe("member API", () => {
 
   it("lets non-owners leave and blocks owner leave", async () => {
     const owner = identity();
-    const viewerClaims = identity({ email: "viewer@example.com" });
-    const viewer = (await ensureUser(env.DB, viewerClaims)).user;
+    const memberClaims = identity({ email: "leaving@example.com" });
+    const member = (await ensureUser(env.DB, memberClaims)).user;
     const list = await createList(owner);
-    await addMember(list.id, viewer.id, "viewer");
+    await addMember(list.id, member.id, "editor");
 
     const ownerLeave = await request(owner, `/api/v1/lists/${list.id}/leave`, {
       method: "POST",
     });
     expect(ownerLeave.status).toBe(422);
 
-    const viewerLeave = await request(
-      viewerClaims,
+    const memberLeave = await request(
+      memberClaims,
       `/api/v1/lists/${list.id}/leave`,
       { method: "POST" },
     );
-    expect(viewerLeave.status).toBe(204);
-    expect((await request(viewerClaims, `/api/v1/lists/${list.id}`)).status).toBe(404);
+    expect(memberLeave.status).toBe(204);
+    expect((await request(memberClaims, `/api/v1/lists/${list.id}`)).status).toBe(404);
 
     const ownerList = await request(owner, `/api/v1/lists/${list.id}`);
     expect(ownerList.status).toBe(200);

@@ -723,13 +723,8 @@ function Workspace({
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const canWrite = Boolean(
-    selected && !activeView && !offline && selected.role !== "viewer",
-  );
-  const selectedTaskCanWrite = selectedTask
-    ? !offline &&
-      (selectedTask.listRole ? selectedTask.listRole !== "viewer" : canWrite)
-    : false;
+  const canWrite = Boolean(selected && !activeView && !offline);
+  const selectedTaskCanWrite = Boolean(selectedTask && !offline);
 
   function setTasks(action: SetStateAction<ApiTask[]>) {
     setTasksState((current) => {
@@ -2085,9 +2080,7 @@ function Workspace({
           {!searchOpen && selected && selected.role !== "owner" && (
             <div className="mb-4 flex items-center gap-2 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
               <Users className="size-4 flex-none" aria-hidden="true" />
-              {selected.role === "viewer"
-                ? "Shared list · read only"
-                : "Shared list · you can edit all items"}
+              Shared list · you can edit all items
             </div>
           )}
 
@@ -2189,7 +2182,7 @@ function Workspace({
                       key={task.id}
                       task={task}
                       selected={selectedTaskId === task.id}
-                      canWrite={task.listRole ? task.listRole !== "viewer" : false}
+                      canWrite={!offline && Boolean(task.listRole)}
                       sortable={false}
                       dragging={false}
                       dragOver={false}

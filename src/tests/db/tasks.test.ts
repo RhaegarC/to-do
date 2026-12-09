@@ -164,14 +164,14 @@ describe("task service against the real local D1 engine", () => {
   it("completes and reopens with list-global attribution", async () => {
     const owner = await user();
     const editor = await user({ email: "editor@example.com" });
-    const viewer = await user({ email: "viewer@example.com" });
+    const secondMember = await user({ email: "second-member@example.com" });
     const list = await listFor(owner.id);
     const task = await taskFor(owner.id, list.id);
 
     await env.DB.prepare(
       "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, ?), (?, ?, ?)",
     )
-      .bind(list.id, editor.id, "editor", list.id, viewer.id, "viewer")
+      .bind(list.id, editor.id, "editor", list.id, secondMember.id, "editor")
       .run();
 
     const completed = await completeTask(env.DB, editor.id, task.id, {
@@ -197,16 +197,19 @@ describe("task service against the real local D1 engine", () => {
       expect(reopened.task.version).toBe(3);
     }
 
-    const viewerAttempt = await completeTask(env.DB, viewer.id, task.id, {
+    const secondCompletion = await completeTask(env.DB, secondMember.id, task.id, {
       expectedVersion: 3,
       completed: true,
     });
-    expect(viewerAttempt).toEqual({ ok: false, reason: "forbidden" });
+    expect(secondCompletion.ok).toBe(true);
+    if (secondCompletion.ok) {
+      expect(secondCompletion.task.completedBy).toBe(secondMember.id);
+    }
 
     const outsider = await user({ email: "outsider@example.com" });
     expect(
       await completeTask(env.DB, outsider.id, task.id, {
-        expectedVersion: 3,
+        expectedVersion: 4,
         completed: true,
       }),
     ).toEqual({ ok: false, reason: "not_found" });
@@ -214,14 +217,14 @@ describe("task service against the real local D1 engine", () => {
 
   it("creates, edits, reorders, and deletes steps", async () => {
     const owner = await user();
-    const viewer = await user({ email: "viewer@example.com" });
+    const member = await user({ email: "member@example.com" });
     const list = await listFor(owner.id);
     const task = await taskFor(owner.id, list.id);
 
     await env.DB.prepare(
-      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'viewer')",
+      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'editor')",
     )
-      .bind(list.id, viewer.id)
+      .bind(list.id, member.id)
       .run();
 
     const first = await createStep(env.DB, owner.id, task.id, { title: "  First  " });
@@ -262,18 +265,13 @@ describe("task service against the real local D1 engine", () => {
       ]);
     }
 
-    expect(
-      await updateStep(env.DB, viewer.id, first.step.id, {
-        expectedVersion: 2,
-        title: "Nope",
-      }),
-    ).toEqual({ ok: false, reason: "forbidden" });
-
-    expect(await deleteStep(env.DB, viewer.id, first.step.id)).toEqual({
-      ok: false,
-      reason: "forbidden",
+    const memberEdit = await updateStep(env.DB, member.id, first.step.id, {
+      expectedVersion: 2,
+      title: "Member edited",
     });
-    expect(await deleteStep(env.DB, owner.id, first.step.id)).toEqual({ ok: true });
+    expect(memberEdit.ok).toBe(true);
+
+    expect(await deleteStep(env.DB, member.id, first.step.id)).toEqual({ ok: true });
     expect(await count("task_steps", "id", first.step.id)).toBe(0);
   });
 
@@ -352,7 +350,7 @@ describe("task service against the real local D1 engine", () => {
     ).toEqual({ ok: false, reason: "recurring" });
   });
 
-  it("requires editor access on the destination list when moving", async () => {
+  it("requires member access on the destination list when moving", async () => {
     const owner = await user();
     const other = await user({ email: "other@example.com" });
     const source = await listFor(owner.id, "Source");
@@ -360,20 +358,7 @@ describe("task service against the real local D1 engine", () => {
     const task = await taskFor(owner.id, source.id, "Move me");
 
     await env.DB.prepare(
-      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'viewer')",
-    )
-      .bind(target.id, owner.id)
-      .run();
-
-    expect(
-      await moveTask(env.DB, owner.id, task.id, {
-        expectedVersion: 1,
-        targetListId: target.id,
-      }),
-    ).toEqual({ ok: false, reason: "forbidden" });
-
-    await env.DB.prepare(
-      "UPDATE list_members SET role = 'editor' WHERE list_id = ? AND user_id = ?",
+      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'editor')",
     )
       .bind(target.id, owner.id)
       .run();

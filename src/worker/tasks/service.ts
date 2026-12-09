@@ -1,7 +1,7 @@
 import { nextSortKey } from "../../shared/lists";
 import { canMoveTask, completionFields, stepCapReached } from "../../shared/tasks";
 import { buildSnapshotSource } from "../../shared/polling";
-import { canEditTasks, type ListRole } from "../../shared/roles";
+import { canEditTasks, isListRole, type ListRole } from "../../shared/roles";
 import { getListForUser } from "../lists/service";
 
 export type TaskImportance = "low" | "normal" | "high";
@@ -157,7 +157,7 @@ const TASK_COLUMNS = `
 `;
 
 function role(value: string): ListRole {
-  if (value === "owner" || value === "editor" || value === "viewer") {
+  if (isListRole(value)) {
     return value;
   }
 

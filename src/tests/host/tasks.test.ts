@@ -303,7 +303,7 @@ describe("task API", () => {
     expect(noVersion.status).toBe(422);
   });
 
-  it("returns 403 for viewers and 404 for non-members, including step IDOR", async () => {
+  it("lets members edit tasks and steps while hiding them from non-members", async () => {
     const owner = identity();
     const list = await createApiList(owner, "Shared");
     const task = await createApiTask(owner, list.id);
@@ -313,38 +313,38 @@ describe("task API", () => {
     });
     const stepBody = (await step.json()) as StepBody;
 
-    const viewerClaims = identity({ email: "viewer@example.com" });
-    const viewer = (await ensureUser(env.DB, viewerClaims)).user;
+    const memberClaims = identity({ email: "member@example.com" });
+    const member = (await ensureUser(env.DB, memberClaims)).user;
     await env.DB.prepare(
-      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'viewer')",
+      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'editor')",
     )
-      .bind(list.id, viewer.id)
+      .bind(list.id, member.id)
       .run();
 
-    const reader = await request(viewerClaims, `/api/v1/tasks/${task.id}`);
+    const reader = await request(memberClaims, `/api/v1/tasks/${task.id}`);
     expect(reader.status).toBe(200);
 
-    const viewerWrite = await request(viewerClaims, `/api/v1/tasks/${task.id}`, {
+    const memberWrite = await request(memberClaims, `/api/v1/tasks/${task.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ expectedVersion: 1, title: "Nope" }),
+      body: JSON.stringify({ expectedVersion: 1, title: "Edited by member" }),
     });
-    expect(viewerWrite.status).toBe(403);
+    expect(memberWrite.status).toBe(200);
 
-    const viewerComplete = await request(
-      viewerClaims,
+    const memberComplete = await request(
+      memberClaims,
       `/api/v1/tasks/${task.id}/complete`,
       {
         method: "POST",
-        body: JSON.stringify({ expectedVersion: 1, completed: true }),
+        body: JSON.stringify({ expectedVersion: 2, completed: true }),
       },
     );
-    expect(viewerComplete.status).toBe(403);
+    expect(memberComplete.status).toBe(200);
 
-    const viewerStep = await request(viewerClaims, `/api/v1/steps/${stepBody.step.id}`, {
+    const memberStep = await request(memberClaims, `/api/v1/steps/${stepBody.step.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ expectedVersion: 1, title: "Nope" }),
+      body: JSON.stringify({ expectedVersion: 1, title: "Step edited" }),
     });
-    expect(viewerStep.status).toBe(403);
+    expect(memberStep.status).toBe(200);
 
     const outsider = identity({ email: "outsider@example.com" });
     const outsiderRead = await request(outsider, `/api/v1/tasks/${task.id}`);

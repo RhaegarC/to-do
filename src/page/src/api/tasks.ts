@@ -18,7 +18,7 @@ export type ApiStep = {
 export type ApiTask = {
   id: string;
   listName?: string;
-  listRole?: "owner" | "editor" | "viewer";
+  listRole?: "owner" | "editor";
   listId: string;
   title: string;
   notes: string;

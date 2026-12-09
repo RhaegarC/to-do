@@ -104,7 +104,7 @@ export const listMembers = sqliteTable(
     uniqueIndex("list_members_one_owner_idx")
       .on(table.list_id)
       .where(sql`${table.role} = 'owner'`),
-    check("list_members_role_check", sql`${table.role} in ('owner', 'editor', 'viewer')`),
+    check("list_members_role_check", sql`${table.role} in ('owner', 'editor')`),
   ],
 );
 
@@ -129,7 +129,7 @@ export const listInvites = sqliteTable(
     uniqueIndex("list_invites_token_hash_idx").on(table.token_hash),
     index("list_invites_list_idx").on(table.list_id),
     index("list_invites_email_idx").on(table.invited_email),
-    check("list_invites_role_check", sql`${table.role} in ('editor', 'viewer')`),
+    check("list_invites_role_check", sql`${table.role} = 'editor'`),
   ],
 );
 

@@ -275,7 +275,7 @@ describe("list service against the real local D1 engine", () => {
     await env.DB.prepare(
       "INSERT INTO list_invites (id, list_id, invited_email, role, token_hash, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
-      .bind(inviteId, listId, "invitee@example.com", "viewer", id("hash"), new Date().toISOString())
+      .bind(inviteId, listId, "invitee@example.com", "editor", id("hash"), new Date().toISOString())
       .run();
 
     expect(await deleteList(env.DB, owner.id, listId)).toEqual({ ok: true });
