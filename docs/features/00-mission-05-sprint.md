@@ -43,7 +43,7 @@ incomplete. A green test suite does not substitute for the launch checklist.
 ## Definition of Done
 
 - [ ] Features 21–25 meet their acceptance criteria and are archived after merge.
-- [ ] Export covers every accessible list, names shared lists/roles before confirmation, rate-limits,
+- [ ] Export covers every accessible list, names shared lists before confirmation, rate-limits,
   audits, and issues 15-minute user-bound attachment links.
 - [ ] Account deletion is blocked while owning a shared list; after transfer/delete it removes the
   account's personal data and anonymizes shared-list attribution.

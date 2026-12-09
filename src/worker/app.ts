@@ -55,6 +55,7 @@ export function createApp(options: AppOptions = {}) {
       },
       allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: ALLOWED_HEADERS,
+      exposeHeaders: ["ETag", "Retry-After"],
       maxAge: 600,
       credentials: false,
     }),

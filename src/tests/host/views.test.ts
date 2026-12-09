@@ -86,9 +86,9 @@ describe("smart views API", () => {
     }
   });
 
-  it("keeps My Day idempotent and private, and lets a viewer add their own", async () => {
+  it("keeps My Day idempotent and private, and lets a member add their own", async () => {
     const owner = identity();
-    const viewerClaims = identity({ email: "viewer@example.com" });
+    const memberClaims = identity({ email: "member@example.com" });
     const ownerList = await createList(owner, "Owner list");
     const ownerTask = await createTask(owner, ownerList.id, { title: "Owner task" });
 
@@ -104,22 +104,22 @@ describe("smart views API", () => {
     const ownerDay = await view(owner, "my-day");
     expect(tasks(ownerDay).map((task) => task.id)).toEqual([ownerTask.id]);
 
-    const viewer = (await ensureUser(env.DB, viewerClaims)).user;
+    const member = (await ensureUser(env.DB, memberClaims)).user;
     await env.DB.prepare(
-      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'viewer')",
+      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'editor')",
     )
-      .bind(ownerList.id, viewer.id)
+      .bind(ownerList.id, member.id)
       .run();
 
-    const viewerAdd = await request(
-      viewerClaims,
+    const memberAdd = await request(
+      memberClaims,
       `/api/v1/tasks/${ownerTask.id}/my-day`,
       { method: "POST" },
     );
-    expect(viewerAdd.status).toBe(204);
+    expect(memberAdd.status).toBe(204);
 
-    const viewerDay = await view(viewerClaims, "my-day");
-    expect(tasks(viewerDay).map((task) => task.id)).toEqual([ownerTask.id]);
+    const memberDay = await view(memberClaims, "my-day");
+    expect(tasks(memberDay).map((task) => task.id)).toEqual([ownerTask.id]);
 
     const removed = await request(owner, `/api/v1/tasks/${ownerTask.id}/my-day`, {
       method: "DELETE",

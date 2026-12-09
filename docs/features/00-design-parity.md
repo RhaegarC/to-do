@@ -27,7 +27,7 @@ For every in-scope surface, the implementation must match:
   completed toggle, detail cards, steps, notes, action cards, footer.
 - **Responsive behavior** — desktop three-pane, the 1100 px detail overlay, the 767 px mobile drawer
   and safe-area handling, touch target sizes.
-- **States** — selected, completed, important, shared, viewer/editor/owner, empty, loading, error,
+- **States** — selected, completed, important, shared member/owner, empty, loading, error,
   offline, conflict, import progress, 429/503, kill switch.
 - **Motion** — transitions and the `prefers-reduced-motion` override.
 - **Accessibility** — visible focus, labels, contrast, keyboard operation. Where the design and
@@ -118,7 +118,7 @@ Run this for every UI-bearing feature before archiving:
 - [ ] Typography, spacing, color, radius, and shadow match the token table.
 - [ ] Light and dark themes both match.
 - [ ] Selected/active/hover/completed/important/due states match.
-- [ ] Shared indicator and role badge match; viewer/editor/owner states are clear.
+- [ ] Shared indicator matches; member/owner states are clear.
 - [ ] Empty, loading, error, offline, conflict, import, 429/503 states use the same visual language.
 - [ ] Out-of-scope controls from §2 are not rendered.
 - [ ] Keyboard, focus, labels, contrast, and reduced motion pass.

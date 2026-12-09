@@ -6,7 +6,7 @@ import {
   todayInTimeZone,
   type SmartView,
 } from "../../shared/views";
-import type { ListRole } from "../lists/service";
+import { isListRole, type ListRole } from "../../shared/roles";
 import {
   getTaskForUser,
   toStepRecord,
@@ -57,7 +57,7 @@ const VIEW_TASK_COLUMNS = `
 `;
 
 function role(value: string): ListRole {
-  if (value === "owner" || value === "editor" || value === "viewer") {
+  if (isListRole(value)) {
     return value;
   }
 

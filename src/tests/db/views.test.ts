@@ -175,21 +175,21 @@ describe("smart views against real local D1", () => {
     expect(await getView(env.DB, owner.id, "my-day")).toMatchObject({ ok: true, groups: [] });
   });
 
-  it("lets a viewer add their own My Day but never sees another user's view", async () => {
+  it("lets a member add their own My Day but never sees another user's view", async () => {
     const owner = await user();
-    const viewer = await user({ email: "viewer@example.com" });
+    const member = await user({ email: "member@example.com" });
     const list = await listFor(owner.id, "Shared");
     const task = await taskFor(owner.id, list.id, "Visible");
     await env.DB.prepare(
-      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'viewer')",
+      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'editor')",
     )
-      .bind(list.id, viewer.id)
+      .bind(list.id, member.id)
       .run();
 
-    expect(await addToMyDay(env.DB, viewer.id, task.id)).toEqual({ ok: true });
+    expect(await addToMyDay(env.DB, member.id, task.id)).toEqual({ ok: true });
 
-    const viewerDay = await getView(env.DB, viewer.id, "my-day");
-    expect(viewerDay.ok && allTasks(viewerDay).map((item) => item.id)).toEqual([task.id]);
+    const memberDay = await getView(env.DB, member.id, "my-day");
+    expect(memberDay.ok && allTasks(memberDay).map((item) => item.id)).toEqual([task.id]);
 
     const ownerDay = await getView(env.DB, owner.id, "my-day");
     expect(ownerDay.ok && allTasks(ownerDay)).toHaveLength(0);

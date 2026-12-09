@@ -6,7 +6,7 @@ export type SearchResult = {
   id: string;
   listId: string;
   listName: string;
-  listRole: "owner" | "editor" | "viewer";
+  listRole: "owner" | "editor";
   title: string;
   snippet: string;
   completedAt: string | null;

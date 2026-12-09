@@ -1,6 +1,7 @@
 import { nextSortKey } from "../../shared/lists";
 import { canMoveTask, completionFields, stepCapReached } from "../../shared/tasks";
-import { canEditTasks, type ListRole } from "../../shared/roles";
+import { buildSnapshotSource } from "../../shared/polling";
+import { canEditTasks, isListRole, type ListRole } from "../../shared/roles";
 import { getListForUser } from "../lists/service";
 
 export type TaskImportance = "low" | "normal" | "high";
@@ -156,7 +157,7 @@ const TASK_COLUMNS = `
 `;
 
 function role(value: string): ListRole {
-  if (value === "owner" || value === "editor" || value === "viewer") {
+  if (isListRole(value)) {
     return value;
   }
 
@@ -323,6 +324,59 @@ async function staleStep(db: D1Database, stepId: string): Promise<StepWriteResul
   return current
     ? { ok: false, reason: "stale", current }
     : { ok: false, reason: "not_found" };
+}
+
+export async function taskSnapshotEtag(
+  db: D1Database,
+  listId: string,
+  userId: string,
+): Promise<string | null> {
+  const row = await db
+    .prepare(
+      `SELECT l.updated_at,
+         (SELECT COUNT(*) FROM tasks t WHERE t.list_id = l.id) AS task_count,
+         (SELECT MAX(t.updated_at) FROM tasks t WHERE t.list_id = l.id) AS task_updated_at,
+         (SELECT COUNT(*) FROM task_steps s JOIN tasks t ON t.id = s.task_id WHERE t.list_id = l.id) AS step_count,
+         (SELECT MAX(s.updated_at) FROM task_steps s JOIN tasks t ON t.id = s.task_id WHERE t.list_id = l.id) AS step_updated_at,
+         (SELECT COUNT(*) FROM my_day d JOIN tasks t ON t.id = d.task_id WHERE t.list_id = l.id AND d.user_id = ?) AS my_day_count,
+         (SELECT MAX(d.created_at) FROM my_day d JOIN tasks t ON t.id = d.task_id WHERE t.list_id = l.id AND d.user_id = ?) AS my_day_updated_at,
+         (SELECT COUNT(*) FROM attachments a JOIN tasks t ON t.id = a.task_id WHERE t.list_id = l.id) AS attachment_count,
+         (SELECT MAX(a.created_at) FROM attachments a JOIN tasks t ON t.id = a.task_id WHERE t.list_id = l.id) AS attachment_updated_at
+       FROM lists l WHERE l.id = ?`,
+    )
+    .bind(userId, userId, listId)
+    .first<{
+      updated_at: string;
+      task_count: number;
+      task_updated_at: string | null;
+      step_count: number;
+      step_updated_at: string | null;
+      my_day_count: number;
+      my_day_updated_at: string | null;
+      attachment_count: number;
+      attachment_updated_at: string | null;
+    }>();
+
+  if (!row) {
+    return null;
+  }
+
+  const source = buildSnapshotSource({
+    listUpdatedAt: row.updated_at,
+    taskCount: row.task_count,
+    taskUpdatedAt: row.task_updated_at,
+    stepCount: row.step_count,
+    stepUpdatedAt: row.step_updated_at,
+    myDayCount: row.my_day_count,
+    myDayUpdatedAt: row.my_day_updated_at,
+    attachmentCount: row.attachment_count,
+    attachmentUpdatedAt: row.attachment_updated_at,
+  });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+
+  return `"${Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("")}"`;
 }
 
 export async function listTasks(

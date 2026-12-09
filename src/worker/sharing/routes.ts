@@ -1,19 +1,9 @@
 import { Hono } from "hono";
-import {
-  memberParamsSchema,
-  memberRoleUpdateSchema,
-  transferOwnershipSchema,
-} from "../../shared/schemas";
+import { memberParamsSchema, transferOwnershipSchema } from "../../shared/schemas";
 import { getCurrentUser } from "../auth/current-user";
 import { errorResponse, type AppContext, type AppEnv } from "../http/errors";
 import { parseJsonBody, parseParams } from "../http/validation";
-import {
-  changeMemberRole,
-  leaveList,
-  listMembers,
-  removeMember,
-  transferOwnership,
-} from "./service";
+import { leaveList, listMembers, removeMember, transferOwnership } from "./service";
 
 export const memberRoutes = new Hono<AppEnv>();
 
@@ -54,40 +44,6 @@ memberRoutes.get("/:id/members", async (c) => {
   }
 
   return c.json({ members: result.members });
-});
-
-memberRoutes.patch("/:id/members/:userId", async (c) => {
-  const user = await getCurrentUser(c);
-
-  if (!user) {
-    return errorResponse(c, 401, "unauthorized", "Authentication required");
-  }
-
-  const params = parseParams(c, memberParamsSchema);
-
-  if (!params.ok) {
-    return params.response;
-  }
-
-  const parsed = await parseJsonBody(c, memberRoleUpdateSchema);
-
-  if (!parsed.ok) {
-    return parsed.response;
-  }
-
-  const result = await changeMemberRole(
-    c.env.DB,
-    user.id,
-    params.data.id,
-    params.data.userId,
-    parsed.data.role,
-  );
-
-  if (!result.ok) {
-    return memberError(c, result.reason);
-  }
-
-  return c.json({ member: result.member });
 });
 
 memberRoutes.delete("/:id/members/:userId", async (c) => {

@@ -1,9 +1,9 @@
-export const LIST_ROLES = ["owner", "editor", "viewer"] as const;
+export const LIST_ROLES = ["owner", "editor"] as const;
 
 export type ListRole = (typeof LIST_ROLES)[number];
 
 export function isListRole(value: string): value is ListRole {
-  return value === "owner" || value === "editor" || value === "viewer";
+  return value === "owner" || value === "editor";
 }
 
 /** Owner and editor may create, edit, complete, reorder, and delete tasks/steps. */
@@ -21,7 +21,7 @@ export function canManageMembers(role: ListRole): boolean {
   return role === "owner";
 }
 
-/** Owners must transfer or delete the list; editors and viewers may leave. */
+/** Owners must transfer or delete the list; members may leave. */
 export function canLeaveList(role: ListRole): boolean {
-  return role === "editor" || role === "viewer";
+  return role === "editor";
 }

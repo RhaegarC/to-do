@@ -146,12 +146,10 @@ export const searchQuerySchema = z.object({
   state: z.enum(["open", "completed", "all"]).default("all"),
 });
 
-export const memberRoleSchema = z.enum(["editor", "viewer"]);
 export const memberParamsSchema = z.object({
   id: listIdSchema,
   userId: taskIdSchema,
 });
-export const memberRoleUpdateSchema = z.object({ role: memberRoleSchema }).strict();
 export const transferOwnershipSchema = z.object({ userId: taskIdSchema }).strict();
 
 export const inviteEmailSchema = z.string().trim().min(3).max(320).email();

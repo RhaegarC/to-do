@@ -1,5 +1,5 @@
 import { buildSnippet, escapeLike } from "../../shared/search";
-import type { ListRole } from "../lists/service";
+import { isListRole, type ListRole } from "../../shared/roles";
 
 export type SearchState = "open" | "completed" | "all";
 
@@ -49,7 +49,7 @@ type Cursor = {
 };
 
 function role(value: string): ListRole {
-  if (value === "owner" || value === "editor" || value === "viewer") {
+  if (isListRole(value)) {
     return value;
   }
 
