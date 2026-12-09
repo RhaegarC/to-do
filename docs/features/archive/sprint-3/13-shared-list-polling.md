@@ -1,6 +1,6 @@
 # Feature 13 — Shared-list polling
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 13
 
@@ -8,7 +8,7 @@
 
 **PRD:** §10.4, decision 6, FR-SH-01, FR-SH-06
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The
 shared-list banner, freshness indicator, and stale/error states are UI-bearing.
 
 ## Summary
