@@ -1,15 +1,22 @@
 import { Loader2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { ApiList } from "./api/lists";
 import { ApiError } from "./api/lists";
 import {
-  changeMemberRole,
   fetchMembers,
   leaveList,
   removeMember,
   transferOwnership,
   type ListMember,
 } from "./api/members";
+import {
+  createInvite,
+  fetchListInvites,
+  inviteUrl,
+  resendInvite,
+  revokeInvite,
+  type ApiInvite,
+} from "./api/invites";
 
 type MembersDialogProps = {
   list: ApiList;
@@ -54,6 +61,11 @@ export default function MembersDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingMemberAction>(null);
+  const [invites, setInvites] = useState<ApiInvite[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [inviteNotice, setInviteNotice] = useState<string | null>(null);
+  const [sendingInvite, setSendingInvite] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -84,16 +96,108 @@ export default function MembersDialog({
     members.find((member) => member.userId === currentUserId)?.role ?? list.role;
   const isOwner = currentRole === "owner";
 
-  async function updateRole(member: ListMember, role: "editor" | "viewer") {
+  useEffect(() => {
+    if (list.role !== "owner") {
+      setInvites([]);
+      return;
+    }
+
+    let active = true;
+
+    fetchListInvites(token, list.id)
+      .then((next) => {
+        if (active) {
+          setInvites(next);
+        }
+      })
+      .catch(() => {
+        // Invitations remain unavailable without breaking member management.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [list.id, list.role, token]);
+
+  async function refreshInvites() {
+    try {
+      setInvites(await fetchListInvites(token, list.id));
+    } catch {
+      // The visible error already covers the failed action.
+    }
+  }
+
+  async function submitInvite(event: FormEvent) {
+    event.preventDefault();
+    const email = inviteEmail.trim();
+
+    if (!email || !isOwner) {
+      return;
+    }
+
+    setSendingInvite(true);
+    setError(null);
+    setInviteNotice(null);
+
+    try {
+      const created = await createInvite(token, list.id, email);
+      setInviteEmail("");
+      setInviteLink(inviteUrl(created.invitePath));
+      setInviteNotice(
+        created.emailSent
+          ? "Invitation sent."
+          : "Email delivery is unavailable. Share this link directly.",
+      );
+      await refreshInvites();
+    } catch (inviteError) {
+      setError(errorMessage(inviteError));
+    } finally {
+      setSendingInvite(false);
+    }
+  }
+
+  async function copyInviteLink(link: string) {
+    try {
+      await navigator.clipboard.writeText(link);
+      setInviteNotice("Invite link copied.");
+    } catch {
+      setInviteNotice("Copy the link manually.");
+    }
+  }
+
+  async function handleRevoke(inviteId: string) {
     setBusy(true);
     setError(null);
     try {
-      const updated = await changeMemberRole(token, list.id, member.userId, role);
-      setMembers((current) =>
-        current.map((entry) => (entry.userId === updated.userId ? updated : entry)),
+      await revokeInvite(token, list.id, inviteId);
+      setInvites((current) =>
+        current.map((invite) =>
+          invite.id === inviteId
+            ? { ...invite, status: "revoked", revokedAt: new Date().toISOString() }
+            : invite,
+        ),
       );
-    } catch (changeError) {
-      setError(errorMessage(changeError));
+    } catch (revokeError) {
+      setError(errorMessage(revokeError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResend(inviteId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await resendInvite(token, list.id, inviteId);
+      setInviteLink(inviteUrl(created.invitePath));
+      setInviteNotice(
+        created.emailSent
+          ? "Invitation resent."
+          : "Email delivery is unavailable. Share this link directly.",
+      );
+      await refreshInvites();
+    } catch (resendError) {
+      setError(errorMessage(resendError));
     } finally {
       setBusy(false);
     }
@@ -145,7 +249,7 @@ export default function MembersDialog({
               Share “{list.name}”
             </h2>
             <p className="mt-0.5 text-xs text-[#797775] dark:text-[#c8c6c4]">
-              {isOwner ? "You own this list" : `${currentRole} access`}
+              {isOwner ? "You own this list" : "Shared list member"}
             </p>
           </div>
           <button
@@ -199,6 +303,101 @@ export default function MembersDialog({
             </div>
           )}
 
+          {isOwner && (
+            <form
+              className="mb-4 rounded-sm border border-[#e1dfdd] p-3 dark:border-[#3b3a39]"
+              onSubmit={submitInvite}
+            >
+              <h3 className="text-xs font-semibold">Invite by email</h3>
+              <p className="mt-0.5 text-[10px] text-[#797775] dark:text-[#c8c6c4]">
+                Every member can edit all items in this list.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <input
+                  className="h-9 min-w-0 flex-1 rounded-sm border border-[#d2d0ce] bg-transparent px-2.5 text-sm dark:border-[#484644]"
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(event) => setInviteEmail(event.target.value)}
+                  placeholder="name@example.com"
+                  aria-label="Invite email"
+                  disabled={sendingInvite}
+                  required
+                />
+                <button
+                  className="min-h-9 flex-none rounded-sm bg-[#2564cf] px-3 text-xs font-semibold text-white disabled:opacity-60"
+                  type="submit"
+                  disabled={sendingInvite}
+                >
+                  {sendingInvite ? "Sending…" : "Send invite"}
+                </button>
+              </div>
+
+              {inviteNotice && (
+                <p className="mt-2 text-[11px] text-[#6b5200] dark:text-[#f3d98b]">
+                  {inviteNotice}
+                </p>
+              )}
+
+              {inviteLink && (
+                <div className="mt-2 flex gap-2">
+                  <input
+                    className="h-8 min-w-0 flex-1 rounded-sm border border-[#d2d0ce] bg-[#f7f7f7] px-2 text-[10px] dark:border-[#484644] dark:bg-[#1b1a19]"
+                    value={inviteLink}
+                    readOnly
+                    aria-label="Invite link"
+                  />
+                  <button
+                    className="min-h-8 flex-none rounded-sm border border-[#d2d0ce] px-2 text-[10px] font-semibold dark:border-[#484644]"
+                    type="button"
+                    onClick={() => {
+                      void copyInviteLink(inviteLink);
+                    }}
+                  >
+                    Copy
+                  </button>
+                </div>
+              )}
+
+              {invites.some((invite) => invite.status === "pending") && (
+                <div className="mt-3 border-t border-[#e1dfdd] pt-2 dark:border-[#3b3a39]">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#999c96]">
+                    Pending invitations
+                  </p>
+                  {invites
+                    .filter((invite) => invite.status === "pending")
+                    .map((invite) => (
+                      <div
+                        key={invite.id}
+                        className="mt-1 flex items-center gap-2 text-[11px]"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{invite.email}</span>
+                        <button
+                          className="text-[10px] font-semibold text-[#2564cf] dark:text-[#69a7ff]"
+                          type="button"
+                          onClick={() => {
+                            void handleResend(invite.id);
+                          }}
+                          disabled={busy}
+                        >
+                          Resend
+                        </button>
+                        <button
+                          className="text-[10px] font-semibold text-[#a65349]"
+                          type="button"
+                          onClick={() => {
+                            void handleRevoke(invite.id);
+                          }}
+                          disabled={busy}
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </form>
+          )}
+
           {loading ? (
             <p className="flex items-center justify-center gap-2 py-8 text-xs text-[#797775] dark:text-[#c8c6c4]">
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -229,27 +428,9 @@ export default function MembersDialog({
                       )}
                     </span>
 
-                    {isOwner && member.role !== "owner" ? (
-                      <select
-                        className="h-8 rounded-sm border border-[#d2d0ce] bg-transparent px-1.5 text-[11px] dark:border-[#484644] dark:bg-[#292929]"
-                        value={member.role}
-                        onChange={(event) => {
-                          void updateRole(
-                            member,
-                            event.target.value as "editor" | "viewer",
-                          );
-                        }}
-                        disabled={busy}
-                        aria-label={`Role for ${member.displayName}`}
-                      >
-                        <option value="editor">Editor</option>
-                        <option value="viewer">Viewer</option>
-                      </select>
-                    ) : (
-                      <span className="rounded bg-[#e4e8e3] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#6e7c72] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
-                        {member.role}
-                      </span>
-                    )}
+                    <span className="rounded bg-[#e4e8e3] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#6e7c72] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
+                      {member.role === "owner" ? "Owner" : "Member"}
+                    </span>
 
                     {isOwner && member.role !== "owner" && (
                       <div className="flex flex-none gap-1">
@@ -279,7 +460,7 @@ export default function MembersDialog({
         <footer className="border-t border-[#e1dfdd] px-5 py-3 dark:border-[#3b3a39]">
           {isOwner ? (
             <p className="text-[11px] text-[#797775] dark:text-[#c8c6c4]">
-              Email invitations arrive in the next feature. This dialog manages existing members.
+              Only the owner can remove members or transfer ownership.
             </p>
           ) : (
             <button

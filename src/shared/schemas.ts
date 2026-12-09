@@ -154,6 +154,12 @@ export const memberParamsSchema = z.object({
 export const memberRoleUpdateSchema = z.object({ role: memberRoleSchema }).strict();
 export const transferOwnershipSchema = z.object({ userId: taskIdSchema }).strict();
 
+export const inviteEmailSchema = z.string().trim().min(3).max(320).email();
+export const inviteCreateSchema = z.object({ email: inviteEmailSchema }).strict();
+export const inviteListParamsSchema = z.object({ id: listIdSchema });
+export const inviteParamsSchema = z.object({ id: listIdSchema, inviteId: taskIdSchema });
+export const inviteTokenParamsSchema = z.object({ token: z.string().min(16).max(256) });
+
 export const taskParamsSchema = z.object({ id: taskIdSchema });
 export const stepParamsSchema = z.object({ id: stepIdSchema });
 

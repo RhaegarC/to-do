@@ -10,6 +10,7 @@ import { ensureUser } from "./auth/users";
 import { jsonBodyLimitMiddleware } from "./http/body-limit";
 import { isOriginAllowed } from "./http/cors";
 import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
+import { inviteRoutes, listInviteRoutes, meInviteRoutes, previewInviteHandler } from "./invites/routes";
 import { requestIdMiddleware } from "./http/request-id";
 import { listRoutes } from "./lists/routes";
 import { searchRoutes } from "./search/routes";
@@ -60,6 +61,7 @@ export function createApp(options: AppOptions = {}) {
   );
 
   app.get("/health", (c) => c.json({ status: "ok" }));
+  app.get(`${API_PREFIX}/invites/:token/preview`, previewInviteHandler);
 
   const api = new Hono<AppEnv>();
 
@@ -80,6 +82,9 @@ export function createApp(options: AppOptions = {}) {
   api.route("/lists", listRoutes);
   api.route("/lists", listTaskRoutes);
   api.route("/lists", memberRoutes);
+  api.route("/lists", listInviteRoutes);
+  api.route("/invites", inviteRoutes);
+  api.route("/me", meInviteRoutes);
   api.route("/tasks", taskRoutes);
   api.route("/steps", stepRoutes);
   api.route("/views", viewRoutes);
