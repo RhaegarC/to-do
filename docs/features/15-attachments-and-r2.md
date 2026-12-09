@@ -36,8 +36,7 @@ hard-delete cleanup. The bucket is never public.
 
 - [ ] A 25 MiB file uploads and downloads intact; 25 MiB + 1 byte returns 413.
 - [ ] The 51st attachment on a task is rejected; the 50th succeeds.
-- [ ] Only current list members can download; a non-member gets 404; a viewer can download but not
-  upload/delete.
+- [ ] Only current list members can upload, download, or delete; a non-member gets 404.
 - [ ] Responses force download, set `nosniff`, sanitize the filename, and never render inline.
 - [ ] Deleting an attachment, task, or list removes the R2 object (or queues reconciliation).
 - [ ] The bucket is private; no public or presigned public URL exists.
