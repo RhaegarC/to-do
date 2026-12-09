@@ -1,3 +1,4 @@
+import type { RecurrenceInput } from "../../../shared/recurrence";
 import { apiBaseUrl } from "../auth/msal";
 import { ApiError, apiRequest } from "./client";
 
@@ -50,6 +51,7 @@ export type TaskCreate = {
   reminderAt?: string | null;
   importance?: TaskImportance;
   sortKey?: string;
+  recurrence?: RecurrenceInput;
 };
 
 export type TaskUpdate = {
@@ -61,6 +63,7 @@ export type TaskUpdate = {
   startAt?: string | null;
   reminderAt?: string | null;
   importance?: TaskImportance;
+  recurrence?: RecurrenceInput | null;
 };
 
 export type StepUpdate = {
