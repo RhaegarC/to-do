@@ -46,6 +46,7 @@ import {
   deleteStep,
   deleteTask,
   fetchTasks,
+  fetchTaskSnapshot,
   reorderTask,
   updateStep,
   updateTask,
@@ -70,6 +71,7 @@ import { fetchMyInvites, type PendingInvite } from "./api/invites";
 import InvitePage from "./InvitePage";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
 import { sortKeyBetween } from "../../shared/lists";
+import { POLL_INTERVAL_MS, isIdle, nextPollDelay } from "../../shared/polling";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
 type MeResponse = {
@@ -691,6 +693,8 @@ function Workspace({
   const [focusListNameId, setFocusListNameId] = useState<string | null>(null);
   const [tasks, setTasksState] = useState<ApiTask[]>([]);
   const [tasksHydrated, setTasksHydrated] = useState(false);
+  const taskEtagRef = useRef<string | null>(null);
+  const [taskPollTick, setTaskPollTick] = useState(0);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -812,6 +816,7 @@ function Workspace({
 
     setTasksState([]);
     setTasksHydrated(false);
+    taskEtagRef.current = null;
     setSelectedTaskId(null);
     setTasksError(null);
 
@@ -828,11 +833,12 @@ function Workspace({
 
     setTasksLoading(true);
 
-    fetchTasks(token, selectedId, "all")
-      .then((next) => {
-        if (active) {
-          const sorted = sortTasks(next);
+    fetchTaskSnapshot(token, selectedId)
+      .then((snapshot) => {
+        if (active && !snapshot.notModified) {
+          const sorted = sortTasks(snapshot.tasks);
 
+          taskEtagRef.current = snapshot.etag;
           setTasksState(sorted);
           setTasksHydrated(true);
           queryClient.setQueryData(cacheKey, sorted);
@@ -871,6 +877,126 @@ function Workspace({
       active = false;
     };
   }, [accountKey, activeView, offline, queryClient, searchOpen, selectedId, token]);
+
+  useEffect(() => {
+    if (activeView || searchOpen || !selectedId || offline) {
+      return;
+    }
+
+    let disposed = false;
+    let timer: number | undefined;
+    let polling = false;
+    let failures = 0;
+    let lastInteraction = Date.now();
+    const cacheKey = cacheKeys(accountKey).tasks(selectedId);
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const schedule = (delay: number) => {
+      clearTimer();
+
+      if (
+        disposed ||
+        document.visibilityState !== "visible" ||
+        isIdle(lastInteraction, Date.now())
+      ) {
+        return;
+      }
+
+      timer = window.setTimeout(() => {
+        void poll();
+      }, delay);
+    };
+
+    const poll = async () => {
+      if (disposed || polling || document.visibilityState !== "visible") {
+        return;
+      }
+
+      if (isIdle(lastInteraction, Date.now())) {
+        return;
+      }
+
+      polling = true;
+
+      try {
+        const snapshot = await fetchTaskSnapshot(
+          token,
+          selectedId,
+          taskEtagRef.current,
+        );
+
+        if (!disposed) {
+          if (!snapshot.notModified) {
+            const sorted = sortTasks(snapshot.tasks);
+
+            setTasksState(sorted);
+            setTasksHydrated(true);
+            queryClient.setQueryData(cacheKey, sorted);
+            onSynced();
+            setTasksError(null);
+          }
+
+          if (snapshot.etag) {
+            taskEtagRef.current = snapshot.etag;
+          }
+
+          failures = 0;
+        }
+      } catch (error) {
+        if (!disposed) {
+          failures += 1;
+          setTasksError(formatApiError(error));
+        }
+      } finally {
+        polling = false;
+
+        if (!disposed) {
+          schedule(nextPollDelay(failures));
+        }
+      }
+    };
+
+    const kick = () => {
+      lastInteraction = Date.now();
+      void poll();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        kick();
+      } else {
+        clearTimer();
+      }
+    };
+    const onInteraction = () => {
+      lastInteraction = Date.now();
+
+      if (timer === undefined) {
+        schedule(nextPollDelay(failures));
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", kick);
+    window.addEventListener("pointerdown", onInteraction);
+    window.addEventListener("keydown", onInteraction);
+    schedule(taskPollTick > 0 ? 0 : POLL_INTERVAL_MS);
+
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", kick);
+      window.removeEventListener("pointerdown", onInteraction);
+      window.removeEventListener("keydown", onInteraction);
+    };
+  }, [accountKey, activeView, offline, queryClient, searchOpen, selectedId, taskPollTick, token]);
 
   function applyViewResponse(
     response: Awaited<ReturnType<typeof fetchView>>,
@@ -1244,6 +1370,7 @@ function Workspace({
     setTasks((current) =>
       sortTasks(current.map((task) => (task.id === updated.id ? updated : task))),
     );
+    setTaskPollTick((value) => value + 1);
   }
 
   function applyStep(taskId: string, updated: ApiStep) {
@@ -1259,6 +1386,7 @@ function Workspace({
           : task,
       ),
     );
+    setTaskPollTick((value) => value + 1);
   }
 
   async function refreshTasks() {
@@ -1363,6 +1491,8 @@ function Workspace({
         return next;
       });
 
+      setTaskPollTick((value) => value + 1);
+
       if (activeView === "my-day") {
         await refreshActiveView();
       }
@@ -1388,6 +1518,7 @@ function Workspace({
       setTasks((current) => sortTasks([...current, created]));
       setNewTask("");
       setSelectedTaskId(created.id);
+      setTaskPollTick((value) => value + 1);
     } catch (error) {
       handleTaskError(error);
     } finally {
@@ -1403,6 +1534,7 @@ function Workspace({
       await deleteTask(token, task.id);
       setTasks((current) => current.filter((item) => item.id !== task.id));
       setTaskToDelete(null);
+      setTaskPollTick((value) => value + 1);
       if (selectedTaskId === task.id) {
         setSelectedTaskId(null);
       }
@@ -1471,6 +1603,7 @@ function Workspace({
             : item,
         ),
       );
+      setTaskPollTick((value) => value + 1);
       return created;
     } catch (error) {
       handleTaskError(error);
@@ -1506,6 +1639,7 @@ function Workspace({
             : item,
         ),
       );
+      setTaskPollTick((value) => value + 1);
     } catch (error) {
       handleTaskError(error);
     }
@@ -1877,6 +2011,11 @@ function Workspace({
                   </button>
                 )}
               </div>
+              {selected && !activeView && !searchOpen && (
+                <p className="mt-1 text-[10px] text-white/60">
+                  Last synced {formatLastSynced(lastSyncedAt)}
+                </p>
+              )}
             </>
           )}
         </header>
@@ -1940,6 +2079,15 @@ function Workspace({
           {offline && selected && selected.role !== "owner" && (
             <div className="mb-4 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2.5 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
               This shared list is read-only while you are offline.
+            </div>
+          )}
+
+          {!searchOpen && selected && selected.role !== "owner" && (
+            <div className="mb-4 flex items-center gap-2 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
+              <Users className="size-4 flex-none" aria-hidden="true" />
+              {selected.role === "viewer"
+                ? "Shared list · read only"
+                : "Shared list · you can edit all items"}
             </div>
           )}
 
