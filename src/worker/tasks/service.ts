@@ -1,6 +1,11 @@
 import { nextSortKey } from "../../shared/lists";
 import { canMoveTask, completionFields, stepCapReached } from "../../shared/tasks";
 import { buildSnapshotSource } from "../../shared/polling";
+import {
+  buildRecurrenceRule,
+  nextOccurrence,
+  type RecurrenceInput,
+} from "../../shared/recurrence";
 import { canEditTasks, isListRole, type ListRole } from "../../shared/roles";
 import { getListForUser } from "../lists/service";
 
@@ -48,7 +53,7 @@ export type TaskWriteResult =
   | { ok: true; task: TaskRecord }
   | { ok: false; reason: "not_found" | "forbidden" | "conflict" }
   | { ok: false; reason: "stale"; current: TaskRecord }
-  | { ok: false; reason: "limit" | "recurring" | "same_list" };
+  | { ok: false; reason: "limit" | "recurring" | "same_list" | "invalid" };
 
 export type StepWriteResult =
   | { ok: true; step: StepRecord }
@@ -71,6 +76,7 @@ export type CreateTaskInput = {
   reminderAt?: string | null;
   importance?: TaskImportance;
   sortKey?: string;
+  recurrence?: RecurrenceInput;
 };
 
 export type UpdateTaskInput = {
@@ -82,6 +88,7 @@ export type UpdateTaskInput = {
   startAt?: string | null;
   reminderAt?: string | null;
   importance?: TaskImportance;
+  recurrence?: RecurrenceInput | null;
 };
 
 export type CompleteTaskInput = {
@@ -451,6 +458,10 @@ export async function createTask(
     return { ok: false, reason: "forbidden" };
   }
 
+  if (input.recurrence && !input.dueAt) {
+    return { ok: false, reason: "invalid" };
+  }
+
   const taskId = input.id ?? crypto.randomUUID();
   const existing = await db
     .prepare("SELECT id FROM tasks WHERE id = ?")
@@ -467,13 +478,18 @@ export async function createTask(
     .first<{ sort_key: string }>();
   const sortKey = input.sortKey ?? nextSortKey(last?.sort_key ?? null);
   const now = new Date().toISOString();
+  const recurrenceRule = input.recurrence ? buildRecurrenceRule(input.recurrence) : null;
+  const recurrenceTimeZone = input.recurrence ? input.dueTimeZone ?? "UTC" : null;
+  const seriesId = input.recurrence ? taskId : null;
+  const occurrenceDueAt = input.recurrence ? input.dueAt ?? null : null;
 
   await db
     .prepare(
       `INSERT INTO tasks
          (id, list_id, title, notes, due_at, due_time_zone, start_at, reminder_at,
-          importance, sort_key, version, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+          importance, recurrence_rule, recurrence_time_zone, series_id, occurrence_due_at,
+          sort_key, version, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     )
     .bind(
       taskId,
@@ -485,6 +501,10 @@ export async function createTask(
       input.startAt ?? null,
       input.reminderAt ?? null,
       input.importance ?? "normal",
+      recurrenceRule,
+      recurrenceTimeZone,
+      seriesId,
+      occurrenceDueAt,
       sortKey,
       userId,
       now,
@@ -560,6 +580,47 @@ export async function updateTask(
     values.push(input.importance);
   }
 
+  if (input.recurrence !== undefined) {
+    if (input.recurrence === null) {
+      assignments.push(
+        "recurrence_rule = NULL",
+        "recurrence_raw = NULL",
+        "recurrence_time_zone = NULL",
+        "series_id = NULL",
+        "occurrence_due_at = NULL",
+      );
+    } else {
+      const dueAt = input.dueAt !== undefined ? input.dueAt : access.task.due_at;
+
+      if (!dueAt) {
+        return { ok: false, reason: "invalid" };
+      }
+
+      assignments.push(
+        "recurrence_rule = ?",
+        "recurrence_raw = NULL",
+        "recurrence_time_zone = ?",
+        "series_id = ?",
+        "occurrence_due_at = ?",
+      );
+      values.push(
+        buildRecurrenceRule(input.recurrence),
+        input.dueTimeZone !== undefined
+          ? input.dueTimeZone
+          : access.task.due_time_zone ?? "UTC",
+        access.task.series_id ?? taskId,
+        dueAt,
+      );
+    }
+  } else if (input.dueAt !== undefined && access.task.series_id) {
+    if (!input.dueAt) {
+      return { ok: false, reason: "invalid" };
+    }
+
+    assignments.push("occurrence_due_at = ?");
+    values.push(input.dueAt);
+  }
+
   const result = await db
     .prepare(
       `UPDATE tasks SET ${assignments.join(", ")} WHERE id = ? AND version = ?`,
@@ -613,7 +674,82 @@ export async function completeTask(
 
   const task = await readTask(db, taskId);
 
+  if (task && input.completed) {
+    await spawnSuccessor(db, task);
+  }
+
   return task ? { ok: true, task } : { ok: false, reason: "not_found" };
+}
+
+async function spawnSuccessor(db: D1Database, task: TaskRecord): Promise<void> {
+  if (!task.recurrenceRule || !task.seriesId || !task.dueAt) {
+    return;
+  }
+
+  const count = await db
+    .prepare("SELECT COUNT(*) AS total FROM tasks WHERE series_id = ?")
+    .bind(task.seriesId)
+    .first<{ total: number }>();
+  const nextDue = nextOccurrence(
+    task.dueAt,
+    task.recurrenceTimeZone ?? "UTC",
+    task.recurrenceRule,
+    count?.total ?? 1,
+  );
+
+  if (!nextDue) {
+    return;
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const last = await db
+    .prepare("SELECT sort_key FROM tasks WHERE list_id = ? ORDER BY sort_key DESC LIMIT 1")
+    .bind(task.listId)
+    .first<{ sort_key: string }>();
+  const sortKey = nextSortKey(last?.sort_key ?? null);
+
+  const inserted = await db
+    .prepare(
+      `INSERT OR IGNORE INTO tasks
+         (id, list_id, title, notes, due_at, due_time_zone, start_at, reminder_at,
+          importance, recurrence_rule, recurrence_time_zone, series_id, occurrence_due_at,
+          sort_key, version, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    )
+    .bind(
+      id,
+      task.listId,
+      task.title,
+      task.notes,
+      nextDue,
+      task.dueTimeZone,
+      task.importance,
+      task.recurrenceRule,
+      task.recurrenceTimeZone,
+      task.seriesId,
+      nextDue,
+      sortKey,
+      task.createdBy,
+      now,
+      now,
+    )
+    .run();
+
+  if ((inserted.meta.changes ?? 0) === 0) {
+    return;
+  }
+
+  const steps = await stepsForTask(db, task.id);
+
+  for (const step of steps) {
+    await db
+      .prepare(
+        "INSERT INTO task_steps (id, task_id, title, is_completed, sort_key, version, created_at, updated_at) VALUES (?, ?, ?, 0, ?, 1, ?, ?)",
+      )
+      .bind(crypto.randomUUID(), id, step.title, step.sortKey, now, now)
+      .run();
+  }
 }
 
 export async function reorderTask(
@@ -732,7 +868,14 @@ export async function deleteTask(
     return { ok: false, reason: "forbidden" };
   }
 
-  await db.prepare("DELETE FROM tasks WHERE id = ?").bind(taskId).run();
+  if (access.task.series_id) {
+    await db
+      .prepare("DELETE FROM tasks WHERE series_id = ?")
+      .bind(access.task.series_id)
+      .run();
+  } else {
+    await db.prepare("DELETE FROM tasks WHERE id = ?").bind(taskId).run();
+  }
 
   return { ok: true };
 }

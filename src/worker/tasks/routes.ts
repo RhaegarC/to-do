@@ -61,6 +61,8 @@ function taskResultError(c: AppContext, result: Extract<TaskWriteResult, { ok: f
       );
     case "same_list":
       return errorResponse(c, 422, "validation_failed", "Task is already in that list");
+    case "invalid":
+      return errorResponse(c, 422, "validation_failed", "A recurring task requires a due date");
   }
 }
 
