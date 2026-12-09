@@ -1,6 +1,6 @@
 # Feature 12 — Invitations and email
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 12
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-SH-02, FR-SH-03, FR-EM-01–FR-EM-05
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The invite
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The invite
 form, pending-invite list, invite preview, acceptance, and account-switch states are UI-bearing.
 
 ## Summary
