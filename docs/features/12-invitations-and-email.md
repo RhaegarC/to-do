@@ -13,9 +13,9 @@ form, pending-invite list, invite preview, acceptance, and account-switch states
 
 ## Summary
 
-Let an owner invite an editor or viewer by email, with a hashed 7-day token, Resend delivery, a
-copyable fallback link, enumeration-safe preview/acceptance, revoke/resend, and pending-invite
-surfacing for the invitee. This is the acquisition path for collaborators.
+Let an owner invite a person by email, with a hashed 7-day token, Resend delivery, a copyable
+fallback link, enumeration-safe preview/acceptance, revoke/resend, and pending-invite surfacing for
+the invitee. Accepted invitations join as members with full item-edit access; there is no role choice. This is the acquisition path for collaborators.
 
 ## Scope
 
@@ -33,12 +33,12 @@ surfacing for the invitee. This is the acquisition path for collaborators.
 - Implement a Resend adapter behind an email-provider interface; bounded retries; a send failure
   leaves the invite valid and shows a copyable link.
 - Rate-limit invites per user (20/hour) and per list; rate-limit the public preview per IP (30/min).
-- Build the invite form, role choice, pending invites, copyable link, failure notice, invite
-  preview, accept, and account-switch screens.
+- Build the email-only invite form, pending invites, copyable link, failure notice, invite preview,
+  accept, and account-switch screens.
 
 ## Acceptance criteria
 
-- [ ] The owner can invite an editor or viewer; the email contains the list name, inviter, role, and
+- [ ] The owner can invite a person by email; the email contains the list name, inviter, and
   `/invite/{token}` link, and no task content.
 - [ ] Only a hash of the token is stored; expired/revoked/unknown tokens fail enumeration-safely.
 - [ ] A matching verified email accepts; a mismatched account is offered switching; an account with

@@ -357,27 +357,29 @@ required for v1.
 
 ### 7.4 Sharing and permissions (FR-SH)
 
-- **FR-SH-01 — Roles.** Three roles: **owner**, **editor**, **viewer**. The full matrix is in
-  Appendix B. Only the owner may invite, manage members, rename/delete the list, or transfer
-  ownership. Editors may write anywhere within the list's tasks. Viewers are read-only.
-- **FR-SH-02 — Invitations.** The owner invites by email with a role of editor or viewer. An invite
-  is a random 256-bit token; only its SHA-256 hash is stored. It expires after 7 days. Resending
-  issues a new token and invalidates the old one; revoking is immediate.
+- **FR-SH-01 — Roles.** Two user-facing roles: **owner** and **member**. Every member can view and
+  edit all tasks, steps, notes, and attachments in the shared list, exactly as the owner can. Only
+  the owner may invite, manage members, rename/delete the list, or transfer ownership. The internal
+  `list_members.role` value `editor` represents a member; `viewer` is legacy and is not offered by
+  the v1 UI or invitation flow. The full matrix is in Appendix B.
+- **FR-SH-02 — Invitations.** The owner invites a person by email; there is no role choice. An
+  invite is a random 256-bit token; only its SHA-256 hash is stored. It expires after 7 days.
+  Resending issues a new token and invalidates the old one; revoking is immediate.
   *Acceptance:* expired/revoked/unknown tokens all return the same enumeration-safe response.
 - **FR-SH-03 — Acceptance.** Acceptance requires a signed-in user and a valid token. If the user has
   a verified email claim, it must match the invite email case-insensitively. If the account has no
   email-like claim, possession of the token is sufficient and the owner sees the accepting account.
   The invite preview is public but rate-limited and requires the token.
   *Acceptance:* a mismatched account is offered account switching, not silently added.
-- **FR-SH-04 — Membership lifecycle.** The owner can remove a member and change an editor/viewer
-  role. A member can leave. The owner cannot leave; they must transfer ownership or delete the list.
+- **FR-SH-04 — Membership lifecycle.** The owner can remove a member. A member can leave. The owner
+  cannot leave; they must transfer ownership or delete the list. There is no role selector.
   Removing a member invalidates their access immediately; their cached list data is purged on the
   next 403/404.
-- **FR-SH-05 — Ownership transfer.** The owner may transfer to any active editor or viewer. The
-  recipient becomes owner; the previous owner becomes an editor. This is atomic.
+- **FR-SH-05 — Ownership transfer.** The owner may transfer to any active member. The recipient
+  becomes owner; the previous owner becomes a member. This is atomic.
 - **FR-SH-06 — Non-member responses.** Non-members receive 404 for lists, tasks, steps, and
-  attachments, so the existence of a resource is not disclosed. Authenticated members without
-  sufficient role receive 403 for write actions.
+  attachments, so the existence of a resource is not disclosed. Members attempting owner-only
+  actions receive 403.
 - **FR-SH-07 — No public sharing.** There are no anonymous list links and no public write paths.
 - **FR-SH-08 — Shared completion.** Completion and reopening are list-global, regardless of who
   created the task.
@@ -977,7 +979,7 @@ integers 0/1. D1 always enforces foreign keys.
 | POST | `/imports/:id/cancel` | owner | Cancel job |
 | DELETE | `/imports/history` | bearer | Reset import map + tombstones |
 | GET | `/lists/:id/members` | member | Member list |
-| POST | `/lists/:id/invites` | owner | Invite `{ email, role }` |
+| POST | `/lists/:id/invites` | owner | Invite `{ email }`; joins as a member/editor |
 | GET | `/lists/:id/invites` | owner | Pending and accepted invites for the list |
 | DELETE | `/lists/:id/invites/:inviteId` | owner | Revoke |
 | POST | `/lists/:id/invites/:inviteId/resend` | owner | New token + email |
@@ -985,7 +987,6 @@ integers 0/1. D1 always enforces foreign keys.
 | POST | `/invites/:token/accept` | bearer | Accept invite |
 | DELETE | `/lists/:id/members/:userId` | owner | Remove member |
 | POST | `/lists/:id/leave` | member (not owner) | Leave a shared list |
-| PATCH | `/lists/:id/members/:userId` | owner | Change editor/viewer role |
 | POST | `/lists/:id/transfer` | owner | Transfer ownership |
 
 ### 10.3 Import tick contract
@@ -1522,25 +1523,24 @@ features.
 
 ### Appendix B — Permission matrix
 
-| Action | Owner | Editor | Viewer | Non-member |
-|---|---|---|---|---|
-| View list, tasks, steps, attachments | Yes | Yes | Yes | 404 |
-| Create/edit/reorder/complete/delete task | Yes | Yes | No (403) | 404 |
-| Create/edit/delete steps | Yes | Yes | No | 404 |
-| Upload/download attachments | Yes | Yes | Download only | 404 |
-| Delete attachments | Yes | Yes | No | 404 |
-| Add/remove own My Day | Yes | Yes | Yes | 404 |
-| Read/write notes | Yes | Yes | Read only | 404 |
-| Search within accessible lists | Yes | Yes | Yes | Scoped out |
-| Invite members | Yes | No | No | 404 |
-| Revoke/resend invites | Yes | No | No | 404 |
-| Change member roles | Yes | No | No | 404 |
-| Remove members | Yes | No | No | 404 |
-| Leave list | No (must transfer/delete) | Yes | Yes | — |
-| Rename/reorder list | Yes | No | No | 404 |
-| Delete list | Yes | No | No | 404 |
-| Transfer ownership | Yes | No | No | 404 |
-| Export everything accessible | Yes | Yes | Yes | — |
+| Action | Owner | Member | Non-member |
+|---|---|---|---|
+| View list, tasks, steps, attachments | Yes | Yes | 404 |
+| Create/edit/reorder/complete/delete task | Yes | Yes | 404 |
+| Create/edit/delete steps | Yes | Yes | 404 |
+| Upload/download attachments | Yes | Yes | 404 |
+| Delete attachments | Yes | Yes | 404 |
+| Add/remove own My Day | Yes | Yes | 404 |
+| Read/write notes | Yes | Yes | 404 |
+| Search within accessible lists | Yes | Yes | Scoped out |
+| Invite members | Yes | No | 404 |
+| Revoke/resend invites | Yes | No | 404 |
+| Remove members | Yes | No | 404 |
+| Leave list | No (must transfer/delete) | Yes | — |
+| Rename/reorder list | Yes | No | 404 |
+| Delete list | Yes | No | 404 |
+| Transfer ownership | Yes | No | 404 |
+| Export everything accessible | Yes | Yes | — |
 
 Export is a per-user, read-only action and follows decision 23: any member may export every list
 they can access, including other members' content, with the controls in FR-EX-02.
@@ -1554,7 +1554,7 @@ they can access, including other members' content, with the controls in FR-EX-02
 | My Day, Planned, Important, Tasks, Completed | Yes | Core |
 | Drag-reorder | Yes | Core |
 | Search | Yes | Core |
-| Shared lists with roles | Yes | Core |
+| Shared lists with full member edit access | Yes | Core |
 | Attachments | Yes | Decision 4 |
 | Recurring tasks | Yes | Decision 4 |
 | Reminders/push | No | Deferred to v1.1; timestamps imported |
