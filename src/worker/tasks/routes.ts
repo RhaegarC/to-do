@@ -13,6 +13,7 @@ import {
   taskUpdateSchema,
 } from "../../shared/schemas";
 import { getCurrentUser } from "../auth/current-user";
+import { etagMatches } from "../../shared/polling";
 import { errorResponse, type AppContext, type AppEnv } from "../http/errors";
 import { parseJsonBody, parseParams, parseQuery } from "../http/validation";
 import { addToMyDay, removeFromMyDay } from "../views/service";
@@ -25,6 +26,7 @@ import {
   getTaskForUser,
   listTasks,
   moveTask,
+  taskSnapshotEtag,
   reorderTask,
   updateStep,
   updateTask,
@@ -104,7 +106,13 @@ listTaskRoutes.get("/:id/tasks", async (c) => {
     return errorResponse(c, 404, "not_found", "List not found");
   }
 
-  return c.json({ tasks: result.tasks });
+  const etag = await taskSnapshotEtag(c.env.DB, params.data.id, user.id);
+
+  if (etag && etagMatches(c.req.header("if-none-match") ?? null, etag)) {
+    return c.body(null, 304, { ETag: etag });
+  }
+
+  return c.json({ tasks: result.tasks }, 200, etag ? { ETag: etag } : undefined);
 });
 
 listTaskRoutes.post("/:id/tasks", async (c) => {
