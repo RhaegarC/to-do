@@ -222,11 +222,12 @@ export async function createStep(
   token: string,
   taskId: string,
   title: string,
+  options: { id?: string; sortKey?: string } = {},
 ): Promise<ApiStep> {
   const body = await apiRequest<{ step: ApiStep }>(
     `/api/v1/tasks/${encodeURIComponent(taskId)}/steps`,
     token,
-    { method: "POST", body: JSON.stringify({ title }) },
+    { method: "POST", body: JSON.stringify({ ...options, title }) },
   );
 
   return body.step;

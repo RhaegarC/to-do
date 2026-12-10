@@ -10,6 +10,7 @@ export type ApiList = {
   sortKey: string;
   isDefault: boolean;
   role: ListRole;
+  memberCount: number;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -28,10 +29,14 @@ export async function fetchLists(token: string): Promise<ApiList[]> {
   return body.lists;
 }
 
-export async function createList(token: string, name: string): Promise<ApiList> {
+export async function createList(
+  token: string,
+  name: string,
+  options: { id?: string; sortKey?: string; isDefault?: boolean } = {},
+): Promise<ApiList> {
   const body = await apiRequest<{ list: ApiList }>("/api/v1/lists", token, {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ ...options, name }),
   });
 
   return body.list;
