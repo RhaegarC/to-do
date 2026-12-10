@@ -110,6 +110,7 @@ export function createImportRoutes(
       params.data.id,
       graphToken,
       parsed.data.cursor ?? null,
+      c.env.BUCKET,
     );
 
     if (!result.ok) {
@@ -119,7 +120,9 @@ export function createImportRoutes(
     }
 
     if (result.result.status === "failed") {
-      return errorResponse(c, 500, "internal_error", "Import tick failed");
+      return errorResponse(c, 500, "internal_error", "Import tick failed", {
+        providerError: result.result.error,
+      });
     }
 
     return c.json(result.result);

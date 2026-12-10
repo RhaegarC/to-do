@@ -55,7 +55,9 @@ describe("Graph content mapping", () => {
       reminderAt: "2026-12-11T13:45:00.000Z",
       importance: "high",
       completedAt: null,
-      recurrenceStatus: "unsupported",
+      recurrenceStatus: "ok",
+      recurrenceRule: "FREQ=DAILY;INTERVAL=2",
+      recurrenceTimeZone: "America/New_York",
       createdAt: "2026-12-01T10:00:00.000Z",
       updatedAt: "2026-12-05T11:30:00.000Z",
       truncatedTitle: false,
@@ -74,6 +76,7 @@ describe("Graph content mapping", () => {
         url: "https://example.com/plants",
       },
     ]);
+    expect(mapped.attachments).toEqual([]);
   });
 
   it("resolves the source time zone and falls back when it is unknown", () => {
@@ -109,6 +112,57 @@ describe("Graph content mapping", () => {
         },
       }).dueAt,
     ).toBe("2026-12-11T09:00:00.000Z");
+  });
+
+  it("normalizes common Windows time-zone names from Graph", () => {
+    const mapped = mapGraphTask({
+      id: "windows-zone",
+      title: "Windows zone",
+      dueDateTime: {
+        dateTime: "2026-12-11T09:00:00.000",
+        timeZone: "Eastern Standard Time",
+      },
+      recurrence: {
+        pattern: { type: "daily", interval: 1 },
+        range: { type: "noEnd" },
+      },
+    });
+
+    expect(mapped.dueAt).toBe("2026-12-11T14:00:00.000Z");
+    expect(mapped.recurrenceTimeZone).toBe("America/New_York");
+    expect(mapped.recurrenceStatus).toBe("ok");
+    expect(mapped.recurrenceRule).toBe("FREQ=DAILY;INTERVAL=1");
+  });
+
+  it("maps attachment metadata and flags unsupported recurrence", () => {
+    const mapped = mapGraphTask({
+      id: "with-files",
+      title: "Files",
+      dueDateTime: { dateTime: "2026-12-11T09:00:00.000", timeZone: "Not/AZone" },
+      recurrence: {
+        pattern: { type: "weekly", interval: 1 },
+        range: { type: "noEnd" },
+      },
+      attachments: [
+        {
+          id: "attachment-1",
+          name: "report.pdf",
+          contentType: "application/pdf",
+          size: 2048,
+        },
+      ],
+    });
+
+    expect(mapped.recurrenceStatus).toBe("unsupported");
+    expect(mapped.recurrenceRule).toBeNull();
+    expect(mapped.attachments).toEqual([
+      {
+        graphId: "attachment-1",
+        fileName: "report.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 2048,
+      },
+    ]);
   });
 
   it("maps completion, missing fields, and length limits", () => {

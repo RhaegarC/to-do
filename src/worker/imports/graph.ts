@@ -4,8 +4,19 @@ export type GraphResult<T> =
   | { status: "unauthorized" }
   | { status: "error"; message: string };
 
+export type GraphBinaryResult =
+  | {
+      status: "ok";
+      body: ReadableStream;
+      contentLength: number | null;
+    }
+  | { status: "throttled"; retryAfterSeconds: number }
+  | { status: "unauthorized" }
+  | { status: "error"; message: string };
+
 export interface GraphClient {
   get<T>(token: string, path: string): Promise<GraphResult<T>>;
+  getBinary?(token: string, path: string): Promise<GraphBinaryResult>;
 }
 
 function retryAfterSeconds(response: Response): number {
@@ -81,6 +92,46 @@ export function createGraphClient(fetcher: typeof fetch = fetch): GraphClient {
         return { status: "ok", data: (await response.json()) as T };
       } catch {
         return { status: "error", message: "Graph request failed" };
+      }
+    },
+
+    async getBinary(token, path): Promise<GraphBinaryResult> {
+      const url = path.startsWith("http")
+        ? path
+        : `https://graph.microsoft.com/v1.0${path.startsWith("/") ? path : `/${path}`}`;
+
+      try {
+        const response = await fetcher(url, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/octet-stream",
+          },
+        });
+
+        if (response.status === 401) {
+          return { status: "unauthorized" };
+        }
+
+        if (response.status === 429 || response.status === 503) {
+          return {
+            status: "throttled",
+            retryAfterSeconds: retryAfterSeconds(response),
+          };
+        }
+
+        if (!response.ok || !response.body) {
+          return { status: "error", message: await providerError(response) };
+        }
+
+        const length = Number(response.headers.get("content-length"));
+
+        return {
+          status: "ok",
+          body: response.body,
+          contentLength: Number.isFinite(length) && length >= 0 ? length : null,
+        };
+      } catch {
+        return { status: "error", message: "Graph download failed" };
       }
     },
   };

@@ -281,6 +281,7 @@ export async function tickImport(
   jobId: string,
   graphToken: string,
   cursorOverride: string | null = null,
+  bucket?: R2Bucket,
 ): Promise<TickResult> {
   const job = await jobForUser(db, jobId, userId);
 
@@ -345,6 +346,7 @@ export async function tickImport(
       graph,
       graphToken,
       cursor: cursorOverride ?? job.cursor,
+      bucket,
     });
   } catch {
     outcome = {

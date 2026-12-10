@@ -85,6 +85,38 @@ export const sharedTask: GraphTodoTask = {
   linkedResources: [],
 };
 
+export const attachmentTask: GraphTodoTask = {
+  id: "task-attachments",
+  title: "Report",
+  body: { content: "" },
+  importance: "normal",
+  status: "notStarted",
+  createdDateTime: "2026-12-02T10:00:00.000Z",
+  lastModifiedDateTime: "2026-12-02T10:00:00.000Z",
+  checklistItems: [],
+  linkedResources: [],
+  attachments: [
+    {
+      id: "attachment-small",
+      name: "notes.txt",
+      contentType: "text/plain",
+      size: 5,
+    },
+    {
+      id: "attachment-large",
+      name: "video.mp4",
+      contentType: "video/mp4",
+      size: 26_214_401,
+    },
+    {
+      id: "attachment-broken",
+      name: "broken.bin",
+      contentType: "application/octet-stream",
+      size: 10,
+    },
+  ],
+};
+
 export const longTitleTask: GraphTodoTask = {
   ...completedTask,
   id: "task-long-title",

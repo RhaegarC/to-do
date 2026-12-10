@@ -7,6 +7,7 @@ export type ApiAttachment = {
   fileName: string;
   contentType: string;
   sizeBytes: number;
+  importStatus: "local" | "ready" | "skipped_too_large" | "skipped_error";
   uploadedBy: string | null;
   createdAt: string;
 };

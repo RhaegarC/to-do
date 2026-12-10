@@ -7,9 +7,11 @@ import {
   defaultImportProcessor,
   type ImportJobRecord,
 } from "../../worker/imports/processor";
+import { getAttachment } from "../../worker/attachments/service";
 import { deleteList } from "../../worker/lists/service";
-import { deleteTask } from "../../worker/tasks/service";
+import { completeTask, deleteTask } from "../../worker/tasks/service";
 import {
+  attachmentTask,
   completedTask,
   longTitleTask,
   ownedList,
@@ -87,6 +89,7 @@ async function runImport(
   userId: string,
   includeShared = false,
   graph = graphWith(),
+  bucket?: R2Bucket,
 ) {
   const job = jobFor(userId, includeShared);
   let cursor: string | null = null;
@@ -99,6 +102,7 @@ async function runImport(
       graph,
       graphToken: "token",
       cursor,
+      bucket,
     });
 
     if (result.status !== "running") {
@@ -139,6 +143,7 @@ describe("Graph content import against real local D1", () => {
         steps: 2,
         linkedResources: 1,
         recurrences: 1,
+        recurrenceUnsupported: 0,
         truncated: 1,
         skipped: 1,
       },
@@ -168,7 +173,9 @@ describe("Graph content import against real local D1", () => {
     const task = await one<Record<string, unknown>>(
       `SELECT t.id, t.title, t.notes, t.due_at, t.due_time_zone, t.start_at,
               t.reminder_at, t.importance, t.completed_at, t.completed_by,
-              t.recurrence_raw, t.recurrence_import_status, t.created_at, t.updated_at
+              t.recurrence_raw, t.recurrence_rule, t.recurrence_time_zone,
+              t.recurrence_import_status, t.series_id, t.occurrence_due_at,
+              t.created_at, t.updated_at
        FROM tasks t JOIN lists l ON l.id = t.list_id
        WHERE l.owner_user_id = ? AND t.graph_task_id = ?`,
       owner.id,
@@ -184,10 +191,14 @@ describe("Graph content import against real local D1", () => {
       importance: "high",
       completed_at: null,
       completed_by: null,
-      recurrence_import_status: "unsupported",
+      recurrence_rule: "FREQ=DAILY;INTERVAL=2",
+      recurrence_time_zone: "America/New_York",
+      recurrence_import_status: "ok",
+      occurrence_due_at: "2026-12-11T14:00:00.000Z",
       created_at: "2026-12-01T10:00:00.000Z",
       updated_at: "2026-12-05T11:30:00.000Z",
     });
+    expect(task?.series_id).toBe(task?.id);
     expect(JSON.parse(String(task?.recurrence_raw))).toEqual(recurringTask.recurrence);
 
     const steps = await env.DB.prepare(
@@ -357,6 +368,257 @@ describe("Graph content import against real local D1", () => {
         ownedList.displayName,
       ),
     ).toBeNull();
+  });
+
+  it("preserves an unsupported recurrence and flags it in the summary", async () => {
+    const owner = await user();
+    const unsupported = {
+      ...completedTask,
+      id: "task-unsupported-recurrence",
+      dueDateTime: {
+        dateTime: "2026-12-11T09:00:00.000",
+        timeZone: "America/New_York",
+      },
+      status: "notStarted",
+      completedDateTime: null,
+      recurrence: {
+        pattern: { type: "weekly", interval: 1 },
+        range: { type: "noEnd" },
+      },
+    };
+    const graph: GraphClient = {
+      async get<T>(_token: string, path: string): Promise<GraphResult<T>> {
+        if (path.startsWith("/me/todo/lists?")) {
+          return page<T>([ownedList]);
+        }
+
+        if (path.includes("/list-owned/tasks")) {
+          return page<T>([unsupported]);
+        }
+
+        throw new Error(`unexpected Graph path: ${path}`);
+      },
+    };
+    const result = await runImport(owner.id, false, graph);
+
+    expect(result).toMatchObject({
+      status: "completed",
+      counts: {
+        tasks: 1,
+        recurrences: 1,
+        recurrenceUnsupported: 1,
+      },
+    });
+    const row = await one<{
+      recurrence_status: string;
+      recurrence_rule: string | null;
+      recurrence_raw: string;
+      series_id: string | null;
+    }>(
+      `SELECT t.recurrence_import_status AS recurrence_status, t.recurrence_rule,
+              t.recurrence_raw, t.series_id
+       FROM tasks t JOIN lists l ON l.id = t.list_id
+       WHERE l.owner_user_id = ? AND t.graph_task_id = ?`,
+      owner.id,
+      unsupported.id,
+    );
+    expect(row).toMatchObject({
+      recurrence_status: "unsupported",
+      recurrence_rule: null,
+      series_id: null,
+    });
+    expect(JSON.parse(String(row?.recurrence_raw))).toEqual(unsupported.recurrence);
+  });
+
+  it("uses an imported recurrence to spawn the next occurrence", async () => {
+    const owner = await user();
+    await runImport(owner.id);
+    const task = await ownedTask(owner.id, recurringTask.id);
+
+    expect(task).not.toBeNull();
+    if (!task) {
+      throw new Error("recurring task was not imported");
+    }
+
+    const completed = await completeTask(env.DB, owner.id, task.id, {
+      completed: true,
+      expectedVersion: 1,
+    });
+    expect(completed.ok).toBe(true);
+
+    const series = await env.DB.prepare(
+      "SELECT due_at, completed_at, recurrence_rule FROM tasks WHERE series_id = ? ORDER BY due_at",
+    )
+      .bind(task.id)
+      .all<{ due_at: string; completed_at: string | null; recurrence_rule: string }>();
+
+    expect(series.results).toHaveLength(2);
+    expect(series.results[1]).toMatchObject({
+      due_at: "2026-12-13T14:00:00.000Z",
+      completed_at: null,
+      recurrence_rule: "FREQ=DAILY;INTERVAL=2",
+    });
+  });
+
+  it("imports attachment content, records oversized and failed files", async () => {
+    const owner = await user();
+    const graph: GraphClient = {
+      async get<T>(_token: string, path: string): Promise<GraphResult<T>> {
+        if (path.startsWith("/me/todo/lists?")) {
+          return page<T>([ownedList]);
+        }
+
+        if (path.includes("/list-owned/tasks")) {
+          return page<T>([attachmentTask]);
+        }
+
+        throw new Error(`unexpected Graph path: ${path}`);
+      },
+      async getBinary(_token, path) {
+        if (path.includes("attachment-small")) {
+          return {
+            status: "ok",
+            body: new Blob(["hello"]).stream(),
+            contentLength: 5,
+          };
+        }
+
+        return { status: "error", message: "attachment unavailable" };
+      },
+    };
+    const result = await runImport(owner.id, false, graph, env.BUCKET);
+
+    expect(result).toMatchObject({
+      status: "completed",
+      counts: {
+        lists: 1,
+        tasks: 1,
+        attachments: 1,
+        failed: 1,
+      },
+    });
+    if (result.status !== "completed") {
+      throw new Error("attachment import did not complete");
+    }
+    expect(result.summary).toMatchObject({
+      skippedByReason: { attachment_too_large: 1, attachment_error: 1 },
+    });
+    expect(result.summary.errors).toEqual([
+      {
+        entity: "attachment",
+        graphId: "attachment-broken",
+        message: "attachment unavailable",
+      },
+    ]);
+
+    const rows = await env.DB.prepare(
+      `SELECT a.id, a.graph_attachment_id, a.file_name, a.content_type, a.size_bytes,
+              a.import_status, a.r2_key
+       FROM attachments a
+       JOIN tasks t ON t.id = a.task_id
+       JOIN lists l ON l.id = t.list_id
+       WHERE l.owner_user_id = ?
+       ORDER BY a.graph_attachment_id`,
+    )
+      .bind(owner.id)
+      .all<{
+        id: string;
+        graph_attachment_id: string;
+        file_name: string;
+        content_type: string;
+        size_bytes: number;
+        import_status: string;
+        r2_key: string;
+      }>();
+    expect(rows.results).toHaveLength(3);
+    expect(rows.results[0]).toMatchObject({
+      graph_attachment_id: "attachment-broken",
+      file_name: "broken.bin",
+      size_bytes: 10,
+      import_status: "skipped_error",
+    });
+    expect(rows.results[1]).toMatchObject({
+      graph_attachment_id: "attachment-large",
+      file_name: "video.mp4",
+      size_bytes: 26_214_400,
+      import_status: "skipped_too_large",
+    });
+    expect(rows.results[2]).toMatchObject({
+      graph_attachment_id: "attachment-small",
+      file_name: "notes.txt",
+      content_type: "text/plain",
+      size_bytes: 5,
+      import_status: "ready",
+    });
+
+    const ready = rows.results[2]!;
+    expect(await (await env.BUCKET.get(ready.r2_key))?.text()).toBe("hello");
+    expect(rows.results[0]!.r2_key).toMatch(/^import-skipped\//);
+    expect(rows.results[1]!.r2_key).toMatch(/^import-skipped\//);
+
+    const downloaded = await getAttachment(env.DB, env.BUCKET, owner.id, ready.id);
+    expect(downloaded.ok).toBe(true);
+    if (downloaded.ok) {
+      expect(await new Response(downloaded.body).text()).toBe("hello");
+    }
+
+    const repeat = await runImport(owner.id, false, graph, env.BUCKET);
+    expect(repeat).toMatchObject({
+      status: "completed",
+      counts: { attachments: 0 },
+    });
+    expect(
+      await one<{ total: number }>(
+        "SELECT COUNT(*) AS total FROM attachments a JOIN tasks t ON t.id = a.task_id JOIN lists l ON l.id = t.list_id WHERE l.owner_user_id = ?",
+        owner.id,
+      ),
+    ).toEqual({ total: 3 });
+  });
+
+  it("caps imported attachments at five per task", async () => {
+    const owner = await user();
+    const many = {
+      ...attachmentTask,
+      id: "task-many-attachments",
+      attachments: Array.from({ length: 7 }, (_, index) => ({
+        id: `attachment-${index}`,
+        name: `file-${index}.txt`,
+        contentType: "text/plain",
+        size: 1,
+      })),
+    };
+    const graph: GraphClient = {
+      async get<T>(_token: string, path: string): Promise<GraphResult<T>> {
+        if (path.startsWith("/me/todo/lists?")) {
+          return page<T>([ownedList]);
+        }
+
+        if (path.includes("/list-owned/tasks")) {
+          return page<T>([many]);
+        }
+
+        throw new Error(`unexpected Graph path: ${path}`);
+      },
+      async getBinary() {
+        return {
+          status: "ok",
+          body: new Blob(["x"]).stream(),
+          contentLength: 1,
+        };
+      },
+    };
+    const result = await runImport(owner.id, false, graph, env.BUCKET);
+
+    expect(result).toMatchObject({
+      status: "completed",
+      counts: { attachments: 5 },
+    });
+    if (result.status !== "completed") {
+      throw new Error("attachment import did not complete");
+    }
+    expect(result.summary).toMatchObject({
+      skippedByReason: { attachment_limit: 2 },
+    });
   });
 
   it("retries the first list page after a throttle without completing early", async () => {

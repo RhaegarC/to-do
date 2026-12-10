@@ -53,6 +53,35 @@ describe("Graph client fixture handling", () => {
     });
   });
 
+  it("downloads attachment content and maps binary failures", async () => {
+    const binary = createGraphClient(async () =>
+      new Response("hello", {
+        status: 200,
+        headers: { "Content-Length": "5", "Content-Type": "text/plain" },
+      }),
+    );
+    const downloaded = await binary.getBinary?.(
+      "token",
+      "/me/todo/lists/list/tasks/task/attachments/attachment/$value",
+    );
+
+    expect(downloaded).toMatchObject({ status: "ok", contentLength: 5 });
+    if (downloaded?.status === "ok") {
+      expect(await new Response(downloaded.body).text()).toBe("hello");
+    }
+
+    expect(await clientFor(401).getBinary?.("token", "/value")).toEqual({
+      status: "unauthorized",
+    });
+    expect(await clientFor(429).getBinary?.("token", "/value")).toEqual({
+      status: "throttled",
+      retryAfterSeconds: 30,
+    });
+    expect(await clientFor(404).getBinary?.("token", "/value")).toMatchObject({
+      status: "error",
+    });
+  });
+
   it("surfaces provider error codes with an actionable hint", async () => {
     const result = await clientFor(403, {
       error: {

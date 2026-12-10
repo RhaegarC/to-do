@@ -23,6 +23,7 @@ export type ImportProcessorContext = {
   graph: GraphClient;
   graphToken: string;
   cursor: string | null;
+  bucket?: R2Bucket;
 };
 
 export type TickOutcome =
