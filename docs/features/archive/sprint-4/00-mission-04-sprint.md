@@ -1,13 +1,13 @@
 # Mission: Sprint 4 — Migration and offline continuity
 
-**Status:** Planned
+**Status:** Archived — features 16–20 complete; live Graph and manual offline verification pending.
 
 **Sprint:** 4
 
-**Design references:** [`/Figma`](../../Figma) is the visual source of truth; see the
-[design parity contract](00-design-parity.md). The prototype does not show import or offline states;
-extend its detail-card, action-card, banner, and status patterns rather than inventing a new visual
-system.
+**Design references:** [`/Figma`](../../../../Figma) is the visual source of truth; see the
+[design parity contract](../../00-design-parity.md). The prototype does not show import or offline
+states; extend its detail-card, action-card, banner, and status patterns rather than inventing a new
+visual system.
 
 ## Mission
 
@@ -21,11 +21,11 @@ losing the local draft.
 
 | Subtask | Scope | Depends on | Status |
 |---|---|---|---|
-| [16 — Import job orchestration](archive/sprint-4/16-import-job-orchestration.md) | `import_jobs`, one running job/user, tick contract, cursor/phase/counts, 429 and token-expiry handling, cancel. | 04, 06, 07, 11 | Archived |
-| [17 — Graph content import](archive/sprint-4/17-graph-content-import.md) | Graph v1.0 lists/tasks/steps/links/recurrence mapping, `isOwner`/`isShared` filter, merge-new, tombstones, summary, partial failures. | 16 | Archived |
-| [18 — Graph attachments, recurrence, and wizard](archive/sprint-4/18-graph-attachments-recurrence-and-wizard.md) | Attachment `$value` streaming to R2, oversize records, recurrence import status, shared-list opt-in, wizard/summary UI. | 14, 15, 17 | Archived |
-| [19 — Offline mutation queue](archive/sprint-4/19-offline-mutation-queue.md) | Queue for unshared lists, client UUIDv7 IDs, idempotent replay, membership-change block, background-sync fallback. | 07, 10, 11 | Archived |
-| [20 — Conflict review and cache purge](20-conflict-review-and-cache-purge.md) | Server-wins 409 review draft, re-apply/discard, sign-out purge, 403/404 list purge, update prompt. | 19 | Planned |
+| [16 — Import job orchestration](16-import-job-orchestration.md) | `import_jobs`, one running job/user, tick contract, cursor/phase/counts, 429 and token-expiry handling, cancel. | 04, 06, 07, 11 | Archived |
+| [17 — Graph content import](17-graph-content-import.md) | Graph v1.0 lists/tasks/steps/links/recurrence mapping, `isOwner`/`isShared` filter, merge-new, tombstones, summary, partial failures. | 16 | Archived |
+| [18 — Graph attachments, recurrence, and wizard](18-graph-attachments-recurrence-and-wizard.md) | Attachment `$value` streaming to R2, oversize records, recurrence import status, shared-list opt-in, wizard/summary UI. | 14, 15, 17 | Archived |
+| [19 — Offline mutation queue](19-offline-mutation-queue.md) | Queue for unshared lists, client UUIDv7 IDs, idempotent replay, membership-change block, background-sync fallback. | 07, 10, 11 | Archived |
+| [20 — Conflict review and cache purge](20-conflict-review-and-cache-purge.md) | Server-wins 409 review draft, re-apply/discard, sign-out purge, 403/404 list purge, update prompt. | 19 | Archived |
 
 ## Out of scope
 
@@ -65,6 +65,6 @@ or logged.
 - [ ] Live import verification is recorded for a work account and a personal account, including a
   resume and a 429.
 - [ ] Frontend wizard/offline/conflict flows match the in-scope `/Figma` design and the
-  [design parity checklist](00-design-parity.md), verified manually.
+  [design parity checklist](../../00-design-parity.md), verified manually.
 - [ ] Unit, model, database, and host tiers pass; the database tier ran, not skipped.
 - [ ] No review comments remain open and every feature PR is merged to `develop`.

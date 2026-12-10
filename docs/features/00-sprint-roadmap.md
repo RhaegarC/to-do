@@ -1,6 +1,7 @@
 # ToDo v1 sprint roadmap
 
-**Status:** Sprints 1–3 archived; Sprint 4 is next. Cloudflare dev deployment is deferred.
+**Status:** Sprints 1–4 archived; Sprint 5 is next. Cloudflare dev deployment, live Graph
+verification, and manual offline/UI verification remain pending.
 
 **Product reference:** [`docs/PRD.md`](../PRD.md). The PRD is canonical for scope, decisions, data
 model, API, security, and testing. A feature that disagrees with it is either wrong or is proposing
@@ -26,7 +27,7 @@ archived.
 | 1 | [Foundations](archive/sprint-1/00-mission-01-sprint.md) | Pages/Worker skeleton, canonical D1 schema, Entra sign-in, API host conventions, test tiers; Cloudflare dev deployment deferred | 01–05 | — |
 | 2 | [Personal core](archive/sprint-2/00-mission-02-sprint.md) | Lists, tasks, steps, search, smart views, installable PWA with offline reads | 06–10 | Sprint 1 |
 | 3 | [Collaboration and task depth](archive/sprint-3/00-mission-03-sprint.md) | Sharing, invites, shared-list polling, recurrence, private attachments | 11–15 | Sprint 2 |
-| 4 | [Migration and offline continuity](00-mission-04-sprint.md) | Resumable Graph import with attachments/recurrence, offline write queue, conflict review | 16–20 | Sprint 3 |
+| 4 | [Migration and offline continuity](archive/sprint-4/00-mission-04-sprint.md) | Resumable Graph import with attachments/recurrence, offline write queue, conflict review | 16–20 | Sprint 3 |
 | 5 | [Launch hardening](00-mission-05-sprint.md) | Export, account deletion, abuse guardrails, accessibility/performance, observability/legal/launch | 21–25 | Sprint 4 |
 
 Every sprint has five features. When a new feature appears, attach it to the themed sprint it belongs
