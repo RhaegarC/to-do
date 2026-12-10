@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Calendar,
   Check,
+  CloudDownload,
   Download,
   GripVertical,
   ListChecks,
@@ -45,6 +46,7 @@ import {
   createTask,
   deleteStep,
   deleteTask,
+  fetchTask,
   fetchTasks,
   fetchTaskSnapshot,
   reorderTask,
@@ -68,15 +70,41 @@ import { uuidv7 } from "../../shared/ids";
 import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
 import MembersDialog from "./MembersDialog";
 import AttachmentPane from "./AttachmentPane";
+import ImportDialog from "./ImportDialog";
 import { fetchMyInvites, type PendingInvite } from "./api/invites";
 import InvitePage from "./InvitePage";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
 import { sortKeyBetween } from "../../shared/lists";
 import {
+  buildRecurrenceRule,
   parseRecurrenceRule,
   recurrenceSummary,
   type RecurrenceInput,
 } from "../../shared/recurrence";
+import {
+  conflictLocalDraft,
+  conflictTaskId,
+  discardQueuedMutation,
+  isOfflineWritable,
+  reapplyQueuedMutation,
+  type OfflineMutation,
+} from "../../shared/offline";
+import {
+  acquireOfflineDrainLock,
+  appendOfflineMutation,
+  clearOfflineAuth,
+  clearOfflineQueues,
+  offlineQueueCount,
+  purgeOfflineList,
+  queuedListIds,
+  readOfflineQueue,
+  releaseOfflineDrainLock,
+  replayOfflineQueue,
+  replaceOfflineQueue,
+  requestBackgroundSync,
+  saveOfflineAuth,
+} from "./offlineQueue";
+import ConflictDialog, { type OfflineConflict } from "./ConflictDialog";
 import { POLL_INTERVAL_MS, isIdle, nextPollDelay } from "../../shared/polling";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
@@ -451,6 +479,10 @@ export default function App() {
   const consent = account?.tenantId && error ? adminConsentUrl(account.tenantId) : null;
 
   async function handleSignOut() {
+    if (account) {
+      await clearOfflineQueues(account.homeAccountId);
+    }
+
     await clearPersistedCache();
 
     if (account) {
@@ -622,11 +654,12 @@ export default function App() {
         onSignOut={() => {
           handleSignOut().catch(() => setError("Sign-out could not be completed."));
         }}
+        onImported={() => setReloadKey((value) => value + 1)}
       />
 
       {needRefresh && (
         <PwaBanner
-          message="A new version of ToDo is available."
+          message="A new version of ToDo is available. Saved offline changes will be kept."
           actionLabel="Reload"
           onAction={() => {
             void updateServiceWorker(true);
@@ -660,6 +693,7 @@ type WorkspaceProps = {
   installAvailable: boolean;
   onInstall: () => void;
   onSignOut: () => void;
+  onImported: () => void;
 };
 
 function Workspace({
@@ -675,6 +709,7 @@ function Workspace({
   installAvailable,
   onInstall,
   onSignOut,
+  onImported,
 }: WorkspaceProps) {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -725,12 +760,22 @@ function Workspace({
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [queuedChanges, setQueuedChanges] = useState(0);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<OfflineConflict | null>(null);
+  const [conflictBusy, setConflictBusy] = useState(false);
+  const drainingQueue = useRef(false);
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const canWrite = Boolean(selected && !activeView && !offline);
-  const selectedTaskCanWrite = Boolean(selectedTask && !offline);
+  const offlineWritable = isOfflineWritable(selected);
+  const canWrite = Boolean(selected && !activeView && (!offline || offlineWritable));
+  const selectedTaskCanWrite = Boolean(
+    selectedTask && (!offline || (!activeView && offlineWritable)),
+  );
 
   function setTasks(action: SetStateAction<ApiTask[]>) {
     setTasksState((current) => {
@@ -803,6 +848,69 @@ function Workspace({
       lists.find((list) => list.id === me.settings.defaultListId) ?? lists[0] ?? null;
     setSelectedId(fallback?.id ?? null);
   }, [activeView, lists, me.settings.defaultListId, searchOpen, selectedId]);
+
+  useEffect(() => {
+    let active = true;
+
+    refreshQueuedCount(selectedId)
+      .then(() => undefined)
+      .catch(() => {
+        if (active) {
+          setQueuedChanges(0);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [accountKey, selectedId, offline]);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) {
+      return;
+    }
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === "todo-offline-synced") {
+        setSyncNotice(null);
+        void refreshQueuedCount();
+        setTaskPollTick((value) => value + 1);
+        onSynced();
+        onImported();
+      }
+    };
+
+    navigator.serviceWorker.addEventListener("message", handleMessage);
+
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", handleMessage);
+    };
+  }, [onImported, onSynced]);
+
+  useEffect(() => {
+    if (offline || !token) {
+      return;
+    }
+
+    void drainQueues();
+
+    const handleFocus = () => {
+      void drainQueues();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void drainQueues();
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [accountKey, offline, selectedId, token]);
 
   useEffect(() => {
     if (activeView || searchOpen || !selectedId) {
@@ -1250,10 +1358,7 @@ function Workspace({
   }
 
   async function createNewList() {
-    if (creating || offline) {
-      if (offline) {
-        setActionError("You're offline. Reconnect to create a list.");
-      }
+    if (creating) {
       return;
     }
 
@@ -1261,7 +1366,46 @@ function Workspace({
     setActionError(null);
 
     try {
-      const created = await createList(token, "Untitled list");
+      const id = uuidv7();
+      const sortKey = sortKeyBetween(lists.at(-1)?.sortKey ?? null, null);
+
+      if (offline) {
+        const now = new Date().toISOString();
+        const list: ApiList = {
+          id,
+          name: "Untitled list",
+          sortKey,
+          isDefault: lists.length === 0,
+          role: "owner",
+          memberCount: 1,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        setLists((current) => sortLists([...current, list]));
+        await enqueueOffline({
+          id: uuidv7(),
+          listId: id,
+          queuedAt: now,
+          kind: "create-list",
+          list: {
+            id,
+            name: list.name,
+            sortKey,
+            isDefault: list.isDefault,
+          },
+        });
+        setQueuedChanges(1);
+        setSearchOpen(false);
+        setActiveView(null);
+        setSelectedId(id);
+        setFocusListNameId(id);
+        setSidebarOpen(false);
+        return;
+      }
+
+      const created = await createList(token, "Untitled list", { id, sortKey });
 
       setLists((current) => sortLists([...current, created]));
       setSearchOpen(false);
@@ -1412,6 +1556,7 @@ function Workspace({
     if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
       if (selectedId) {
         purgeListCache(accountKey, selectedId);
+        void purgeOfflineList(accountKey, selectedId);
       }
     }
 
@@ -1420,7 +1565,299 @@ function Workspace({
     }
   }
 
+  async function enqueueOffline(mutation: OfflineMutation) {
+    await saveOfflineAuth(accountKey, token, apiBaseUrl ?? "");
+    await appendOfflineMutation(accountKey, mutation);
+    setQueuedChanges((current) => current + 1);
+    void requestBackgroundSync();
+  }
+
+  async function refreshQueuedCount(listId: string | null = selectedId) {
+    if (!listId) {
+      setQueuedChanges(0);
+      return;
+    }
+
+    setQueuedChanges(await offlineQueueCount(accountKey, listId));
+  }
+
+  async function executeOfflineMutation(mutation: OfflineMutation): Promise<void> {
+    switch (mutation.kind) {
+      case "create-list":
+        await createList(token, mutation.list.name, {
+          id: mutation.list.id,
+          sortKey: mutation.list.sortKey,
+          isDefault: mutation.list.isDefault,
+        });
+        return;
+      case "create-task":
+        await createTask(token, mutation.listId, {
+          id: mutation.task.id,
+          title: mutation.task.title,
+          notes: mutation.task.notes,
+          dueAt: mutation.task.dueAt,
+          dueTimeZone: mutation.task.dueTimeZone,
+          startAt: mutation.task.startAt,
+          reminderAt: mutation.task.reminderAt,
+          importance: mutation.task.importance,
+          sortKey: mutation.task.sortKey,
+        });
+        return;
+      case "update-task":
+        await updateTask(token, mutation.taskId, {
+          expectedVersion: mutation.expectedVersion,
+          ...mutation.changes,
+        } as TaskUpdate);
+        return;
+      case "reorder-task":
+        await reorderTask(
+          token,
+          mutation.taskId,
+          mutation.expectedVersion,
+          mutation.sortKey,
+        );
+        return;
+      case "complete-task":
+        await completeTask(
+          token,
+          mutation.taskId,
+          mutation.expectedVersion,
+          mutation.completed,
+        );
+        return;
+      case "delete-task":
+        await deleteTask(token, mutation.taskId);
+        return;
+      case "create-step":
+        await createStep(token, mutation.taskId, mutation.step.title, {
+          id: mutation.step.id,
+          sortKey: mutation.step.sortKey,
+        });
+        return;
+      case "update-step":
+        await updateStep(token, mutation.stepId, {
+          expectedVersion: mutation.expectedVersion,
+          ...mutation.changes,
+        });
+        return;
+      case "delete-step":
+        await deleteStep(token, mutation.stepId);
+        return;
+    }
+  }
+
+  async function drainQueues() {
+    if (drainingQueue.current || offline || !token) {
+      return;
+    }
+
+    drainingQueue.current = true;
+    const lockOwner = crypto.randomUUID();
+    const locked = await acquireOfflineDrainLock(accountKey, lockOwner);
+
+    if (!locked) {
+      drainingQueue.current = false;
+      return;
+    }
+
+    try {
+      const listIds = await queuedListIds(accountKey);
+
+      if (!listIds.length) {
+        setQueuedChanges(0);
+        await clearOfflineAuth();
+        return;
+      }
+
+      setSyncingQueue(true);
+      setSyncNotice(null);
+      let freshLists = await fetchLists(token);
+      let blockedMessage: string | null = null;
+      let conflictOpened = false;
+
+      for (const listId of listIds) {
+        const queue = await readOfflineQueue(accountKey, listId);
+
+        if (!queue.length) {
+          continue;
+        }
+
+        const list = freshLists.find((entry) => entry.id === listId);
+
+        if (!list && queue[0]?.kind !== "create-list") {
+          blockedMessage =
+            "Saved changes belong to a list that is no longer available and could not sync.";
+          continue;
+        }
+
+        if (list && !isOfflineWritable(list)) {
+          blockedMessage =
+            "A list with saved offline changes is now shared. Those changes could not sync.";
+          continue;
+        }
+
+        const result = await replayOfflineQueue(
+          accountKey,
+          listId,
+          executeOfflineMutation,
+        );
+
+        if (result.status === "blocked" || result.status === "retry") {
+          blockedMessage = result.message;
+
+          if (result.status === "retry") {
+            break;
+          }
+
+          if (result.reason === "conflict" && result.mutation) {
+            const mutation = result.mutation;
+            const taskId = conflictTaskId(mutation);
+            let serverTask: ApiTask | null = null;
+
+            if (taskId) {
+              try {
+                serverTask = await fetchTask(token, taskId);
+              } catch {
+                serverTask = null;
+              }
+            }
+
+            const serverStep =
+              mutation.kind === "update-step" && serverTask
+                ? serverTask.steps.find((step) => step.id === mutation.stepId) ?? null
+                : null;
+
+            setConflict({
+              mutation,
+              task: serverTask,
+              step: serverStep,
+              serverVersion:
+                mutation.kind === "update-step"
+                  ? serverStep?.version ?? null
+                  : serverTask?.version ?? null,
+              localDraft: conflictLocalDraft(mutation),
+              listId,
+            });
+            blockedMessage = null;
+            conflictOpened = true;
+            break;
+          }
+        }
+      }
+
+      freshLists = await fetchLists(token);
+      setLists(sortLists(freshLists));
+
+      if (selectedId) {
+        try {
+          const next = await fetchTasks(token, selectedId, "all");
+          setTasks(sortTasks(next));
+        } catch {
+          // The next online refresh will retry.
+        }
+      }
+
+      onSynced();
+      setTaskPollTick((value) => value + 1);
+      setSyncNotice(conflictOpened ? null : blockedMessage);
+
+      if (!conflictOpened && !(await queuedListIds(accountKey)).length) {
+        await clearOfflineAuth();
+      }
+
+      await refreshQueuedCount();
+    } catch {
+      setSyncNotice("Saved changes are waiting for a connection.");
+    } finally {
+      await releaseOfflineDrainLock(accountKey, lockOwner);
+      setSyncingQueue(false);
+      drainingQueue.current = false;
+    }
+  }
+
+  async function reapplyConflict() {
+    if (!conflict || conflict.serverVersion === null) {
+      return;
+    }
+
+    setConflictBusy(true);
+
+    try {
+      const queue = await readOfflineQueue(accountKey, conflict.listId);
+      await replaceOfflineQueue(
+        accountKey,
+        conflict.listId,
+        reapplyQueuedMutation(queue, conflict.mutation.id, conflict.serverVersion),
+      );
+      setConflict(null);
+      setSyncNotice("Re-applying your saved change…");
+      await drainQueues();
+    } catch {
+      setSyncNotice("The saved change could not be re-applied.");
+    } finally {
+      setConflictBusy(false);
+    }
+  }
+
+  async function discardConflict() {
+    if (!conflict) {
+      return;
+    }
+
+    setConflictBusy(true);
+
+    try {
+      const queue = await readOfflineQueue(accountKey, conflict.listId);
+      await replaceOfflineQueue(
+        accountKey,
+        conflict.listId,
+        discardQueuedMutation(queue, conflict.mutation.id),
+      );
+      setConflict(null);
+      setSyncNotice("Saved change discarded.");
+      await refreshQueuedCount();
+      await drainQueues();
+    } catch {
+      setSyncNotice("The saved change could not be discarded.");
+    } finally {
+      setConflictBusy(false);
+    }
+  }
+
   async function patchTask(task: ApiTask, update: Omit<TaskUpdate, "expectedVersion">) {
+    if (offline) {
+      if (!offlineWritable) {
+        throw new Error("This list is read-only offline.");
+      }
+
+      const now = new Date().toISOString();
+      const { recurrence, ...fields } = update;
+      const updated: ApiTask = {
+        ...task,
+        ...fields,
+        recurrenceRule:
+          recurrence === undefined
+            ? task.recurrenceRule
+            : recurrence
+              ? buildRecurrenceRule(recurrence)
+              : null,
+        version: task.version + 1,
+        updatedAt: now,
+      };
+
+      applyTask(updated);
+      await enqueueOffline({
+        id: uuidv7(),
+        listId: task.listId,
+        queuedAt: now,
+        kind: "update-task",
+        taskId: task.id,
+        expectedVersion: task.version,
+        changes: update,
+      });
+      return updated;
+    }
+
     try {
       const updated = await updateTask(token, task.id, {
         expectedVersion: task.version,
@@ -1438,6 +1875,34 @@ function Workspace({
   }
 
   async function toggleTaskComplete(task: ApiTask) {
+    if (offline) {
+      if (!offlineWritable) {
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const completed = !task.completedAt;
+      const updated: ApiTask = {
+        ...task,
+        completedAt: completed ? now : null,
+        completedBy: completed ? me.user.id : null,
+        version: task.version + 1,
+        updatedAt: now,
+      };
+
+      applyTask(updated);
+      await enqueueOffline({
+        id: uuidv7(),
+        listId: task.listId,
+        queuedAt: now,
+        kind: "complete-task",
+        taskId: task.id,
+        expectedVersion: task.version,
+        completed,
+      });
+      return;
+    }
+
     try {
       const updated = await completeTask(
         token,
@@ -1507,7 +1972,7 @@ function Workspace({
 
     const title = newTask.trim();
 
-    if (!title || !selected || !canWrite || offline) {
+    if (!title || !selected || !canWrite) {
       return;
     }
 
@@ -1515,6 +1980,56 @@ function Workspace({
     setTasksError(null);
 
     try {
+      if (offline) {
+        const now = new Date().toISOString();
+        const id = uuidv7();
+        const sortKey = sortKeyBetween(tasks.at(-1)?.sortKey ?? null, null);
+        const created: ApiTask = {
+          id,
+          listId: selected.id,
+          title,
+          notes: "",
+          dueAt: null,
+          dueTimeZone: null,
+          startAt: null,
+          reminderAt: null,
+          importance: "normal",
+          completedAt: null,
+          completedBy: null,
+          recurrenceRule: null,
+          recurrenceTimeZone: null,
+          seriesId: null,
+          sortKey,
+          version: 1,
+          createdBy: me.user.id,
+          createdAt: now,
+          updatedAt: now,
+          steps: [],
+        };
+
+        setTasks((current) => sortTasks([...current, created]));
+        await enqueueOffline({
+          id: uuidv7(),
+          listId: selected.id,
+          queuedAt: now,
+          kind: "create-task",
+          task: {
+            id,
+            title,
+            notes: "",
+            dueAt: null,
+            dueTimeZone: null,
+            startAt: null,
+            reminderAt: null,
+            importance: "normal",
+            sortKey,
+          },
+        });
+        setNewTask("");
+        setSelectedTaskId(created.id);
+        return;
+      }
+
       const created = await createTask(token, selected.id, { id: uuidv7(), title });
       setTasks((current) => sortTasks([...current, created]));
       setNewTask("");
@@ -1532,6 +2047,28 @@ function Workspace({
     setTasksError(null);
 
     try {
+      if (offline) {
+        if (!offlineWritable) {
+          return;
+        }
+
+        const now = new Date().toISOString();
+
+        setTasks((current) => current.filter((item) => item.id !== task.id));
+        await enqueueOffline({
+          id: uuidv7(),
+          listId: task.listId,
+          queuedAt: now,
+          kind: "delete-task",
+          taskId: task.id,
+        });
+        setTaskToDelete(null);
+        if (selectedTaskId === task.id) {
+          setSelectedTaskId(null);
+        }
+        return;
+      }
+
       await deleteTask(token, task.id);
       setTasks((current) => current.filter((item) => item.id !== task.id));
       setTaskToDelete(null);
@@ -1580,13 +2117,36 @@ function Workspace({
     const updatedIndex = reordered.findIndex((item) => item.id === task.id);
     const before = reordered[updatedIndex - 1]?.sortKey ?? null;
     const after = reordered[updatedIndex + 1]?.sortKey ?? null;
+    const sortKey = sortKeyBetween(before, after);
+
+    if (offline) {
+      const now = new Date().toISOString();
+      const updated: ApiTask = {
+        ...task,
+        sortKey,
+        version: task.version + 1,
+        updatedAt: now,
+      };
+
+      applyTask(updated);
+      await enqueueOffline({
+        id: uuidv7(),
+        listId: task.listId,
+        queuedAt: now,
+        kind: "reorder-task",
+        taskId: task.id,
+        expectedVersion: task.version,
+        sortKey,
+      });
+      return;
+    }
 
     try {
       const updated = await reorderTask(
         token,
         task.id,
         task.version,
-        sortKeyBetween(before, after),
+        sortKey,
       );
       applyTask(updated);
     } catch (error) {
@@ -1595,6 +2155,46 @@ function Workspace({
   }
 
   async function addStep(task: ApiTask, title: string) {
+    if (offline) {
+      if (!offlineWritable) {
+        throw new Error("This list is read-only offline.");
+      }
+
+      const now = new Date().toISOString();
+      const created: ApiStep = {
+        id: uuidv7(),
+        taskId: task.id,
+        title,
+        isCompleted: false,
+        sortKey: sortKeyBetween(task.steps.at(-1)?.sortKey ?? null, null),
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      setTasks((current) =>
+        current.map((item) =>
+          item.id === task.id
+            ? { ...item, steps: sortSteps([...item.steps, created]) }
+            : item,
+        ),
+      );
+      await enqueueOffline({
+        id: uuidv7(),
+        listId: task.listId,
+        queuedAt: now,
+        kind: "create-step",
+        taskId: task.id,
+        step: {
+          id: created.id,
+          title,
+          isCompleted: false,
+          sortKey: created.sortKey,
+        },
+      });
+      return created;
+    }
+
     try {
       const created = await createStep(token, task.id, title);
       setTasks((current) =>
@@ -1617,6 +2217,33 @@ function Workspace({
     step: ApiStep,
     update: Omit<StepUpdate, "expectedVersion">,
   ) {
+    if (offline) {
+      if (!offlineWritable) {
+        throw new Error("This list is read-only offline.");
+      }
+
+      const now = new Date().toISOString();
+      const updated: ApiStep = {
+        ...step,
+        ...update,
+        version: step.version + 1,
+        updatedAt: now,
+      };
+
+      applyStep(task.id, updated);
+      await enqueueOffline({
+        id: uuidv7(),
+        listId: task.listId,
+        queuedAt: now,
+        kind: "update-step",
+        taskId: task.id,
+        stepId: step.id,
+        expectedVersion: step.version,
+        changes: update,
+      });
+      return updated;
+    }
+
     try {
       const updated = await updateStep(token, step.id, {
         expectedVersion: step.version,
@@ -1631,6 +2258,31 @@ function Workspace({
   }
 
   async function removeStep(task: ApiTask, step: ApiStep) {
+    if (offline) {
+      if (!offlineWritable) {
+        return;
+      }
+
+      const now = new Date().toISOString();
+
+      setTasks((current) =>
+        current.map((item) =>
+          item.id === task.id
+            ? { ...item, steps: item.steps.filter((entry) => entry.id !== step.id) }
+            : item,
+        ),
+      );
+      await enqueueOffline({
+        id: uuidv7(),
+        listId: task.listId,
+        queuedAt: now,
+        kind: "delete-step",
+        taskId: task.id,
+        stepId: step.id,
+      });
+      return;
+    }
+
     try {
       await deleteStep(token, step.id);
       setTasks((current) =>
@@ -1875,6 +2527,16 @@ function Workspace({
           )}
         </nav>
 
+        <button
+          className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#3b3a39] dark:text-[#69a7ff]"
+          onClick={() => setImportOpen(true)}
+          disabled={offline}
+          title={offline ? "Connect to the internet to import" : undefined}
+        >
+          <CloudDownload className="size-[18px]" aria-hidden="true" />
+          Import from Microsoft To Do
+        </button>
+
         {installAvailable && (
           <button
             className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] dark:border-[#3b3a39] dark:text-[#69a7ff]"
@@ -1890,7 +2552,7 @@ function Workspace({
           onClick={() => {
             void createNewList();
           }}
-          disabled={creating || offline}
+          disabled={creating}
         >
           {creating ? (
             <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
@@ -2073,17 +2735,49 @@ function Workspace({
           {offline && (
             <div className="mb-4 rounded-sm border border-[#e7c46a]/50 bg-[#fff4d6]/95 px-3 py-2.5 text-xs text-[#6b5200] shadow-sm dark:border-[#6b5a2a] dark:bg-[#3a321c]/95 dark:text-[#f3d98b]">
               <strong className="font-semibold">Offline.</strong> Showing saved data from{" "}
-              {formatLastSynced(lastSyncedAt)}. Changes are disabled until you reconnect.
+              {formatLastSynced(lastSyncedAt)}.{" "}
+              {offlineWritable
+                ? "Changes to this personal list are saved and will sync when you reconnect."
+                : "Changes are disabled until you reconnect."}
+              {queuedChanges > 0 && (
+                <span className="mt-1 block font-semibold">
+                  {queuedChanges} {queuedChanges === 1 ? "change" : "changes"} waiting to sync.
+                </span>
+              )}
             </div>
           )}
 
-          {offline && selected && selected.role !== "owner" && (
+          {offline && selected && !offlineWritable && (
             <div className="mb-4 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2.5 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
-              This shared list is read-only while you are offline.
+              This list is read-only while you are offline because it is shared.
             </div>
           )}
 
-          {!searchOpen && selected && selected.role !== "owner" && (
+          {!offline && (syncingQueue || syncNotice) && (
+            <div
+              className={`mb-4 flex items-start gap-2 rounded-sm border px-3 py-2.5 text-xs shadow-sm ${
+                syncingQueue
+                  ? "border-[#c7dcfa] bg-[#e5efff]/95 text-[#1d4f9f] dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]"
+                  : "border-[#f2d9a6] bg-[#fff7e6] text-[#7a5a12] dark:border-[#6b5526] dark:bg-[#3a2f19] dark:text-[#f2d9a6]"
+              }`}
+              role="status"
+            >
+              {syncingQueue && (
+                <Loader2 className="mt-0.5 size-3.5 flex-none animate-spin" aria-hidden="true" />
+              )}
+              <span>
+                {syncingQueue ? "Syncing saved changes…" : syncNotice}
+                {!syncingQueue && queuedChanges > 0 && (
+                  <span className="mt-1 block font-semibold">
+                    {queuedChanges} {queuedChanges === 1 ? "change is" : "changes are"} still
+                    waiting.
+                  </span>
+                )}
+              </span>
+            </div>
+          )}
+
+          {!offline && !searchOpen && selected && selected.role !== "owner" && (
             <div className="mb-4 flex items-center gap-2 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
               <Users className="size-4 flex-none" aria-hidden="true" />
               Shared list · you can edit all items
@@ -2438,6 +3132,32 @@ function Workspace({
           busy={taskBusy}
           onClose={() => setTaskToDelete(null)}
           onConfirm={() => removeTask(taskToDelete)}
+        />
+      )}
+
+      {importOpen && (
+        <ImportDialog
+          account={account}
+          token={token}
+          onClose={() => setImportOpen(false)}
+          onImported={onImported}
+        />
+      )}
+
+      {conflict && (
+        <ConflictDialog
+          conflict={conflict}
+          busy={conflictBusy}
+          onReapply={() => {
+            void reapplyConflict();
+          }}
+          onDiscard={() => {
+            void discardConflict();
+          }}
+          onClose={() => {
+            setConflict(null);
+            setSyncNotice("A saved change still needs review.");
+          }}
         />
       )}
     </main>

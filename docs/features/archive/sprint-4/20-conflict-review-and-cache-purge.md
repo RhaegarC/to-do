@@ -1,6 +1,6 @@
 # Feature 20 — Conflict review and cache purge
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 20
 

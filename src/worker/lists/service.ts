@@ -4,6 +4,7 @@ import {
   shouldBecomeDefault,
 } from "../../shared/lists";
 import { canManageList, isListRole, type ListRole } from "../../shared/roles";
+import { tombstoneImportedList } from "../imports/tombstones";
 
 export type { ListRole } from "../../shared/roles";
 
@@ -13,6 +14,7 @@ export type ListRecord = {
   sortKey: string;
   isDefault: boolean;
   role: ListRole;
+  memberCount: number;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -56,6 +58,7 @@ type ListRow = {
   created_at: string;
   updated_at: string;
   role: string;
+  member_count: number;
 };
 
 function role(value: string): ListRole {
@@ -73,6 +76,7 @@ function toListRecord(row: ListRow): ListRecord {
     sortKey: row.sort_key,
     isDefault: row.is_default === 1,
     role: role(row.role),
+    memberCount: row.member_count,
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -80,7 +84,9 @@ function toListRecord(row: ListRow): ListRecord {
 }
 
 const LIST_SELECT = `
-  SELECT l.id, l.name, l.sort_key, l.is_default, l.version, l.created_at, l.updated_at, m.role
+  SELECT l.id, l.name, l.sort_key, l.is_default, l.version, l.created_at, l.updated_at,
+         m.role,
+         (SELECT COUNT(*) FROM list_members m2 WHERE m2.list_id = l.id) AS member_count
   FROM lists l
   JOIN list_members m ON m.list_id = l.id
 `;
@@ -360,6 +366,8 @@ export async function deleteList(
           .all<{ r2_key: string }>()
       ).results.map((row) => row.r2_key)
     : [];
+
+  await tombstoneImportedList(db, userId, listId);
 
   statements.push(db.prepare("DELETE FROM lists WHERE id = ?").bind(listId));
 

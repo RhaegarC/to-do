@@ -52,6 +52,7 @@ describe("list service against the real local D1 engine", () => {
       name: "Work",
       isDefault: true,
       role: "owner",
+      memberCount: 1,
       version: 1,
     });
     expect(created.list.sortKey).toBe("a0");

@@ -1,9 +1,14 @@
-import { PublicClientApplication, type AccountInfo } from "@azure/msal-browser";
+import {
+  InteractionRequiredAuthError,
+  PublicClientApplication,
+  type AccountInfo,
+} from "@azure/msal-browser";
 
 const clientId = import.meta.env.VITE_ENTRA_SPA_CLIENT_ID;
 
 export const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
 export const apiScope = clientId ? `api://${clientId}/access_as_user` : "";
+export const graphScope = "https://graph.microsoft.com/Tasks.Read";
 export const isAuthConfigured = Boolean(clientId && apiBaseUrl);
 
 export const msalInstance = clientId
@@ -57,6 +62,37 @@ export async function getApiToken(account: AccountInfo): Promise<string> {
   const result = await msalInstance.acquireTokenSilent({
     account,
     scopes: [apiScope],
+  });
+
+  return result.accessToken;
+}
+
+export async function getGraphToken(
+  account: AccountInfo,
+  interactive = false,
+): Promise<string> {
+  if (!msalInstance) {
+    throw new Error("Microsoft sign-in is not configured.");
+  }
+
+  await initialization;
+
+  try {
+    const result = await msalInstance.acquireTokenSilent({
+      account,
+      scopes: [graphScope],
+    });
+
+    return result.accessToken;
+  } catch (error) {
+    if (!interactive || !(error instanceof InteractionRequiredAuthError)) {
+      throw error;
+    }
+  }
+
+  const result = await msalInstance.acquireTokenPopup({
+    account,
+    scopes: [graphScope],
   });
 
   return result.accessToken;

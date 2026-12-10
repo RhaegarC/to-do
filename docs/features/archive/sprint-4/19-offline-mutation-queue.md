@@ -1,6 +1,6 @@
 # Feature 19 — Offline mutation queue
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 19
 

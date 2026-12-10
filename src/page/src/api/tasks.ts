@@ -126,6 +126,15 @@ export async function fetchTaskSnapshot(
   };
 }
 
+export async function fetchTask(token: string, taskId: string): Promise<ApiTask> {
+  const body = await apiRequest<{ task: ApiTask }>(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}`,
+    token,
+  );
+
+  return body.task;
+}
+
 export async function fetchTasks(
   token: string,
   listId: string,
@@ -222,11 +231,12 @@ export async function createStep(
   token: string,
   taskId: string,
   title: string,
+  options: { id?: string; sortKey?: string } = {},
 ): Promise<ApiStep> {
   const body = await apiRequest<{ step: ApiStep }>(
     `/api/v1/tasks/${encodeURIComponent(taskId)}/steps`,
     token,
-    { method: "POST", body: JSON.stringify({ title }) },
+    { method: "POST", body: JSON.stringify({ ...options, title }) },
   );
 
   return body.step;

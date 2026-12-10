@@ -184,15 +184,25 @@ export default function AttachmentPane({
               <span className="flex-none text-[10px] text-[#999c96]">
                 {formatBytes(attachment.sizeBytes)}
               </span>
-              <button
-                className="grid size-6 flex-none place-items-center rounded-sm text-[#2564cf] hover:bg-[#e5efff] dark:text-[#69a7ff]"
-                onClick={() => {
-                  void handleDownload(attachment);
-                }}
-                aria-label={`Download ${attachment.fileName}`}
-              >
-                <Download className="size-3.5" aria-hidden="true" />
-              </button>
+              {attachment.importStatus === "skipped_too_large" ||
+              attachment.importStatus === "skipped_error" ? (
+                <span
+                  className="flex-none text-[10px] font-semibold text-[#a65349]"
+                  title="Microsoft's file could not be imported"
+                >
+                  Not imported
+                </span>
+              ) : (
+                <button
+                  className="grid size-6 flex-none place-items-center rounded-sm text-[#2564cf] hover:bg-[#e5efff] dark:text-[#69a7ff]"
+                  onClick={() => {
+                    void handleDownload(attachment);
+                  }}
+                  aria-label={`Download ${attachment.fileName}`}
+                >
+                  <Download className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
               {canWrite && !offline && (
                 <button
                   className="grid size-6 flex-none place-items-center rounded-sm text-[#a65349] hover:bg-[#f6e9e7]"

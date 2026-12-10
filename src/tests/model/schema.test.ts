@@ -144,6 +144,26 @@ describe("canonical D1 schema", () => {
     expect(foreignKey("listInvites", "invited_by")?.onDelete).toBe("set null");
     expect(foreignKey("listInvites", "accepted_by")?.onDelete).toBe("set null");
     expect(foreignKey("exportEvents", "user_id")?.onDelete).toBe("set null");
+    expect(foreignKey("graphImportMap", "user_id")?.onDelete).toBe("cascade");
+    expect(foreignKey("graphTombstones", "user_id")?.onDelete).toBe("cascade");
+  });
+
+  it("keys import maps and tombstones by user, entity type, and source id", () => {
+    const mapKey = getTableConfig(table("graphImportMap")).primaryKeys[0];
+    const tombstoneKey = getTableConfig(table("graphTombstones")).primaryKeys[0];
+
+    expect(mapKey?.columns.map((item) => item.name)).toEqual([
+      "user_id",
+      "entity_type",
+      "graph_id",
+    ]);
+    expect(tombstoneKey?.columns.map((item) => item.name)).toEqual([
+      "user_id",
+      "entity_type",
+      "graph_id",
+    ]);
+    expect(check("graphImportMap", "graph_import_map_entity_type_check")).toBeDefined();
+    expect(check("graphTombstones", "graph_tombstones_entity_type_check")).toBeDefined();
   });
 
   it("enforces the canonical database defaults", () => {

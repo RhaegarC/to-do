@@ -15,6 +15,13 @@
       "when": 1796795608945,
       "tag": "0001_regular_slipstream",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796861587378,
+      "tag": "0002_red_loa",
+      "breakpoints": true
     }
   ]
 }

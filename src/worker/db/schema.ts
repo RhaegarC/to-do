@@ -276,6 +276,7 @@ export const importJobs = sqliteTable(
     include_shared: integer("include_shared", { mode: "boolean" }).notNull().default(false),
     phase: text("phase").notNull(),
     cursor: text("cursor"),
+    tick_lock: text("tick_lock"),
     counts: text("counts").notNull().default("{}"),
     summary: text("summary"),
     error: text("error"),
