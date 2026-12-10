@@ -124,7 +124,7 @@ listRoutes.delete("/:id", async (c) => {
     return params.response;
   }
 
-  const result = await deleteList(c.env.DB, user.id, params.data.id);
+  const result = await deleteList(c.env.DB, user.id, params.data.id, c.env.BUCKET);
 
   if (!result.ok) {
     return resultError(c, result);

@@ -857,6 +857,7 @@ export async function deleteTask(
   db: D1Database,
   userId: string,
   taskId: string,
+  bucket?: R2Bucket,
 ): Promise<DeleteResult> {
   const access = await taskForMember(db, taskId, userId);
 
@@ -868,6 +869,20 @@ export async function deleteTask(
     return { ok: false, reason: "forbidden" };
   }
 
+  const r2Keys = bucket
+    ? (
+        await db
+          .prepare(
+            `SELECT a.r2_key
+             FROM attachments a
+             JOIN tasks t ON t.id = a.task_id
+             WHERE t.series_id = ? OR t.id = ?`,
+          )
+          .bind(access.task.series_id ?? taskId, taskId)
+          .all<{ r2_key: string }>()
+      ).results.map((row) => row.r2_key)
+    : [];
+
   if (access.task.series_id) {
     await db
       .prepare("DELETE FROM tasks WHERE series_id = ?")
@@ -875,6 +890,10 @@ export async function deleteTask(
       .run();
   } else {
     await db.prepare("DELETE FROM tasks WHERE id = ?").bind(taskId).run();
+  }
+
+  if (bucket && r2Keys.length) {
+    await bucket.delete(r2Keys).catch(() => undefined);
   }
 
   return { ok: true };

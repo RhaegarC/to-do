@@ -12,6 +12,7 @@ import { isOriginAllowed } from "./http/cors";
 import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { inviteRoutes, listInviteRoutes, meInviteRoutes, previewInviteHandler } from "./invites/routes";
 import { requestIdMiddleware } from "./http/request-id";
+import { attachmentRoutes, taskAttachmentRoutes } from "./attachments/routes";
 import { listRoutes } from "./lists/routes";
 import { searchRoutes } from "./search/routes";
 import { memberRoutes } from "./sharing/routes";
@@ -87,6 +88,8 @@ export function createApp(options: AppOptions = {}) {
   api.route("/invites", inviteRoutes);
   api.route("/me", meInviteRoutes);
   api.route("/tasks", taskRoutes);
+  api.route("/tasks", taskAttachmentRoutes);
+  api.route("/attachments", attachmentRoutes);
   api.route("/steps", stepRoutes);
   api.route("/views", viewRoutes);
   api.route("/search", searchRoutes);
