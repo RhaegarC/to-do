@@ -208,7 +208,7 @@ taskRoutes.delete("/:id", async (c) => {
     return params.response;
   }
 
-  const result = await deleteTask(c.env.DB, user.id, params.data.id);
+  const result = await deleteTask(c.env.DB, user.id, params.data.id, c.env.BUCKET);
 
   if (!result.ok) {
     return result.reason === "not_found"

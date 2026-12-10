@@ -19,7 +19,7 @@ disables imports/uploads while reads continue. These are abuse limits, not produ
 
 ## Scope
 
-- Enforce the published limits: 25 MiB/file, 50 attachments/task, 200 steps/task, title/notes/list
+- Enforce the published limits: 25 MiB/file, 5 attachments/task, 200 steps/task, title/notes/list
   name caps, 1 running import/user, 120 import ticks/min, 120 API requests/min, 30 uploads/min,
   20 invites/hour, 1 export/hour, 30 invite previews/min/IP.
 - Implement rate limiting with Cloudflare rules/bindings where possible; use D1 counters for
