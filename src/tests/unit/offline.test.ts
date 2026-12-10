@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  conflictLocalDraft,
+  conflictResourceKey,
   dequeueMutation,
+  discardQueuedMutation,
   enqueueMutation,
   isOfflineWritable,
   queueIndexKey,
   queueStorageKey,
+  reapplyQueuedMutation,
   replayDecision,
   replayBlockMessage,
   type OfflineMutation,
@@ -34,6 +38,7 @@ function mutation(kind: OfflineMutation["kind"], id: string = kind): OfflineMuta
       };
     case "update-task":
       return { ...base, kind, taskId: "task-1", expectedVersion: 1, changes: { title: "New" } };
+
     case "reorder-task":
       return { ...base, kind, taskId: "task-1", expectedVersion: 1, sortKey: "a0" };
     case "complete-task":
@@ -48,7 +53,14 @@ function mutation(kind: OfflineMutation["kind"], id: string = kind): OfflineMuta
         step: { id: "step-1", title: "Step", isCompleted: false, sortKey: "a0" },
       };
     case "update-step":
-      return { ...base, kind, stepId: "step-1", expectedVersion: 1, changes: { title: "New" } };
+      return {
+        ...base,
+        kind,
+        taskId: "task-1",
+        stepId: "step-1",
+        expectedVersion: 1,
+        changes: { title: "New" },
+      };
     case "delete-step":
       return { ...base, kind, taskId: "task-1", stepId: "step-1" };
   }
@@ -98,6 +110,23 @@ describe("offline mutation queue", () => {
     expect(replayDecision("update-task", 403)).toBe("blocked");
     expect(replayDecision("update-task", 404)).toBe("blocked");
     expect(replayDecision("create-task", 400)).toBe("blocked");
+  });
+
+  it("builds conflict drafts and reapplies against the current server version", () => {
+    const first = mutation("update-task", "one");
+    const second = mutation("update-task", "two");
+    const other = mutation("complete-task", "other");
+    const queue = reapplyQueuedMutation([first, second, other], "one", 4);
+
+    expect(conflictResourceKey(first)).toBe("task:task-1");
+    expect(conflictLocalDraft(first)).toEqual({ title: "New" });
+    expect(queue[0]).toMatchObject({ expectedVersion: 4 });
+    expect(queue[1]).toMatchObject({ expectedVersion: 4 });
+    expect(queue[2]).toMatchObject({ expectedVersion: 4 });
+    expect(discardQueuedMutation(queue, "two").map((item) => item.id)).toEqual([
+      "one",
+      "other",
+    ]);
   });
 
   it("provides actionable block messages", () => {

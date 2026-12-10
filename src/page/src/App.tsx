@@ -46,6 +46,7 @@ import {
   createTask,
   deleteStep,
   deleteTask,
+  fetchTask,
   fetchTasks,
   fetchTaskSnapshot,
   reorderTask,
@@ -81,7 +82,11 @@ import {
   type RecurrenceInput,
 } from "../../shared/recurrence";
 import {
+  conflictLocalDraft,
+  conflictTaskId,
+  discardQueuedMutation,
   isOfflineWritable,
+  reapplyQueuedMutation,
   type OfflineMutation,
 } from "../../shared/offline";
 import {
@@ -90,13 +95,16 @@ import {
   clearOfflineAuth,
   clearOfflineQueues,
   offlineQueueCount,
+  purgeOfflineList,
   queuedListIds,
   readOfflineQueue,
   releaseOfflineDrainLock,
   replayOfflineQueue,
+  replaceOfflineQueue,
   requestBackgroundSync,
   saveOfflineAuth,
 } from "./offlineQueue";
+import ConflictDialog, { type OfflineConflict } from "./ConflictDialog";
 import { POLL_INTERVAL_MS, isIdle, nextPollDelay } from "../../shared/polling";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
@@ -651,7 +659,7 @@ export default function App() {
 
       {needRefresh && (
         <PwaBanner
-          message="A new version of ToDo is available."
+          message="A new version of ToDo is available. Saved offline changes will be kept."
           actionLabel="Reload"
           onAction={() => {
             void updateServiceWorker(true);
@@ -756,6 +764,8 @@ function Workspace({
   const [queuedChanges, setQueuedChanges] = useState(0);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<OfflineConflict | null>(null);
+  const [conflictBusy, setConflictBusy] = useState(false);
   const drainingQueue = useRef(false);
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
@@ -1546,6 +1556,7 @@ function Workspace({
     if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
       if (selectedId) {
         purgeListCache(accountKey, selectedId);
+        void purgeOfflineList(accountKey, selectedId);
       }
     }
 
@@ -1662,6 +1673,7 @@ function Workspace({
       setSyncNotice(null);
       let freshLists = await fetchLists(token);
       let blockedMessage: string | null = null;
+      let conflictOpened = false;
 
       for (const listId of listIds) {
         const queue = await readOfflineQueue(accountKey, listId);
@@ -1696,6 +1708,40 @@ function Workspace({
           if (result.status === "retry") {
             break;
           }
+
+          if (result.reason === "conflict" && result.mutation) {
+            const mutation = result.mutation;
+            const taskId = conflictTaskId(mutation);
+            let serverTask: ApiTask | null = null;
+
+            if (taskId) {
+              try {
+                serverTask = await fetchTask(token, taskId);
+              } catch {
+                serverTask = null;
+              }
+            }
+
+            const serverStep =
+              mutation.kind === "update-step" && serverTask
+                ? serverTask.steps.find((step) => step.id === mutation.stepId) ?? null
+                : null;
+
+            setConflict({
+              mutation,
+              task: serverTask,
+              step: serverStep,
+              serverVersion:
+                mutation.kind === "update-step"
+                  ? serverStep?.version ?? null
+                  : serverTask?.version ?? null,
+              localDraft: conflictLocalDraft(mutation),
+              listId,
+            });
+            blockedMessage = null;
+            conflictOpened = true;
+            break;
+          }
         }
       }
 
@@ -1713,9 +1759,9 @@ function Workspace({
 
       onSynced();
       setTaskPollTick((value) => value + 1);
-      setSyncNotice(blockedMessage);
+      setSyncNotice(conflictOpened ? null : blockedMessage);
 
-      if (!(await queuedListIds(accountKey)).length) {
+      if (!conflictOpened && !(await queuedListIds(accountKey)).length) {
         await clearOfflineAuth();
       }
 
@@ -1726,6 +1772,55 @@ function Workspace({
       await releaseOfflineDrainLock(accountKey, lockOwner);
       setSyncingQueue(false);
       drainingQueue.current = false;
+    }
+  }
+
+  async function reapplyConflict() {
+    if (!conflict || conflict.serverVersion === null) {
+      return;
+    }
+
+    setConflictBusy(true);
+
+    try {
+      const queue = await readOfflineQueue(accountKey, conflict.listId);
+      await replaceOfflineQueue(
+        accountKey,
+        conflict.listId,
+        reapplyQueuedMutation(queue, conflict.mutation.id, conflict.serverVersion),
+      );
+      setConflict(null);
+      setSyncNotice("Re-applying your saved change…");
+      await drainQueues();
+    } catch {
+      setSyncNotice("The saved change could not be re-applied.");
+    } finally {
+      setConflictBusy(false);
+    }
+  }
+
+  async function discardConflict() {
+    if (!conflict) {
+      return;
+    }
+
+    setConflictBusy(true);
+
+    try {
+      const queue = await readOfflineQueue(accountKey, conflict.listId);
+      await replaceOfflineQueue(
+        accountKey,
+        conflict.listId,
+        discardQueuedMutation(queue, conflict.mutation.id),
+      );
+      setConflict(null);
+      setSyncNotice("Saved change discarded.");
+      await refreshQueuedCount();
+      await drainQueues();
+    } catch {
+      setSyncNotice("The saved change could not be discarded.");
+    } finally {
+      setConflictBusy(false);
     }
   }
 
@@ -2141,6 +2236,7 @@ function Workspace({
         listId: task.listId,
         queuedAt: now,
         kind: "update-step",
+        taskId: task.id,
         stepId: step.id,
         expectedVersion: step.version,
         changes: update,
@@ -3045,6 +3141,23 @@ function Workspace({
           token={token}
           onClose={() => setImportOpen(false)}
           onImported={onImported}
+        />
+      )}
+
+      {conflict && (
+        <ConflictDialog
+          conflict={conflict}
+          busy={conflictBusy}
+          onReapply={() => {
+            void reapplyConflict();
+          }}
+          onDiscard={() => {
+            void discardConflict();
+          }}
+          onClose={() => {
+            setConflict(null);
+            setSyncNotice("A saved change still needs review.");
+          }}
         />
       )}
     </main>
