@@ -16,6 +16,9 @@ import { attachmentRoutes, taskAttachmentRoutes } from "./attachments/routes";
 import { listRoutes } from "./lists/routes";
 import { searchRoutes } from "./search/routes";
 import { memberRoutes } from "./sharing/routes";
+import { createGraphClient, type GraphClient } from "./imports/graph";
+import { defaultImportProcessor, type ImportProcessor } from "./imports/processor";
+import { createImportRoutes } from "./imports/routes";
 import { listTaskRoutes, stepRoutes, taskRoutes } from "./tasks/routes";
 import { viewRoutes } from "./views/routes";
 
@@ -37,6 +40,8 @@ function allowedOrigins(env: Env): string[] {
 
 export type AppOptions = {
   verifyToken?: TokenVerifier;
+  importProcessor?: ImportProcessor;
+  graphClient?: GraphClient;
 };
 
 export function createApp(options: AppOptions = {}) {
@@ -93,6 +98,13 @@ export function createApp(options: AppOptions = {}) {
   api.route("/steps", stepRoutes);
   api.route("/views", viewRoutes);
   api.route("/search", searchRoutes);
+  api.route(
+    "/imports",
+    createImportRoutes(
+      options.importProcessor ?? defaultImportProcessor,
+      options.graphClient ?? createGraphClient(),
+    ),
+  );
 
   api.notFound((c) => errorResponse(c, 404, "not_found", "Not found"));
   app.route(API_PREFIX, api);
