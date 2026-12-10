@@ -1,3 +1,5 @@
 # The app uses one Entra registration; this is the same client ID as the SPA.
 ENTRA_API_CLIENT_ID=
 ALLOWED_ORIGINS=http://localhost:5173
+# Required for export attachment links in local development.
+EXPORT_SIGNING_SECRET=
