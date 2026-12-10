@@ -15,6 +15,7 @@ export type AttachmentRecord = {
   fileName: string;
   contentType: string;
   sizeBytes: number;
+  importStatus: "local" | "ready" | "skipped_too_large" | "skipped_error";
   uploadedBy: string | null;
   createdAt: string;
 };
@@ -42,6 +43,7 @@ type AttachmentRow = {
   file_name: string;
   content_type: string;
   size_bytes: number;
+  import_status: string;
   uploaded_by: string | null;
   created_at: string;
   r2_key: string;
@@ -54,6 +56,7 @@ function toRecord(row: AttachmentRow): AttachmentRecord {
     fileName: row.file_name,
     contentType: row.content_type,
     sizeBytes: row.size_bytes,
+    importStatus: row.import_status as AttachmentRecord["importStatus"],
     uploadedBy: row.uploaded_by,
     createdAt: row.created_at,
   };
@@ -67,7 +70,7 @@ async function attachmentForMember(
   const row = await db
     .prepare(
       `SELECT a.id, a.task_id, a.file_name, a.content_type, a.size_bytes,
-              a.uploaded_by, a.created_at, a.r2_key, m.role
+              a.import_status, a.uploaded_by, a.created_at, a.r2_key, m.role
        FROM attachments a
        JOIN tasks t ON t.id = a.task_id
        JOIN list_members m ON m.list_id = t.list_id
@@ -94,7 +97,8 @@ export async function listTaskAttachments(
 
   const rows = await db
     .prepare(
-      `SELECT id, task_id, file_name, content_type, size_bytes, uploaded_by, created_at, r2_key
+      `SELECT id, task_id, file_name, content_type, size_bytes, import_status,
+              uploaded_by, created_at, r2_key
        FROM attachments WHERE task_id = ? ORDER BY created_at ASC`,
     )
     .bind(taskId)
@@ -169,6 +173,7 @@ export async function uploadAttachment(
       fileName,
       contentType,
       sizeBytes: file.size,
+      importStatus: "local",
       uploadedBy: userId,
       createdAt: now,
     },

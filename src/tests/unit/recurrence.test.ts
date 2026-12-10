@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRecurrenceRule,
+  graphRecurrenceToRule,
   nextOccurrence,
   parseRecurrenceRule,
   recurrenceSummary,
@@ -37,6 +38,114 @@ describe("recurrence rules", () => {
     expect(recurrenceSummary("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5")).toContain(
       "Every 2 weeks",
     );
+  });
+
+  it("maps every supported Graph recurrence pattern to an RRULE", () => {
+    expect(
+      graphRecurrenceToRule({
+        pattern: { type: "daily", interval: 2 },
+        range: { type: "noEnd" },
+      }),
+    ).toBe("FREQ=DAILY;INTERVAL=2");
+
+    expect(
+      graphRecurrenceToRule({
+        pattern: {
+          type: "weekly",
+          interval: 1,
+          daysOfWeek: ["monday", "wednesday"],
+        },
+        range: { type: "numbered", numberOfOccurrences: 5 },
+      }),
+    ).toBe("FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,WE;COUNT=5");
+
+    expect(
+      graphRecurrenceToRule({
+        pattern: { type: "absoluteMonthly", interval: 1, dayOfMonth: 15 },
+        range: { type: "endDate", endDate: "2027-01-31" },
+      }),
+    ).toBe("FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=15;UNTIL=20270131T235959Z");
+
+    expect(
+      graphRecurrenceToRule({
+        pattern: {
+          type: "relativeMonthly",
+          interval: 1,
+          daysOfWeek: ["monday"],
+          index: "second",
+        },
+        range: { type: "noEnd" },
+      }),
+    ).toBe("FREQ=MONTHLY;INTERVAL=1;BYDAY=2MO");
+
+    expect(
+      graphRecurrenceToRule({
+        pattern: { type: "absoluteYearly", interval: 1, month: 3, dayOfMonth: 12 },
+        range: { type: "noEnd" },
+      }),
+    ).toBe("FREQ=YEARLY;INTERVAL=1;BYMONTH=3;BYMONTHDAY=12");
+
+    expect(
+      graphRecurrenceToRule({
+        pattern: {
+          type: "relativeYearly",
+          interval: 1,
+          month: 11,
+          daysOfWeek: ["friday"],
+          index: "last",
+        },
+        range: { type: "noEnd" },
+      }),
+    ).toBe("FREQ=YEARLY;INTERVAL=1;BYMONTH=11;BYDAY=-1FR");
+  });
+
+  it("rejects malformed or unsupported Graph recurrence patterns", () => {
+    expect(graphRecurrenceToRule(null)).toBeNull();
+    expect(graphRecurrenceToRule({})).toBeNull();
+    expect(
+      graphRecurrenceToRule({
+        pattern: { type: "weekly" },
+        range: { type: "noEnd" },
+      }),
+    ).toBeNull();
+    expect(
+      graphRecurrenceToRule({
+        pattern: { type: "absoluteMonthly" },
+        range: { type: "noEnd" },
+      }),
+    ).toBeNull();
+    expect(
+      graphRecurrenceToRule({
+        pattern: { type: "relativeMonthly", daysOfWeek: ["monday"] },
+        range: { type: "noEnd" },
+      }),
+    ).toBeNull();
+    expect(
+      graphRecurrenceToRule({
+        pattern: { type: "daily" },
+        range: { type: "after" },
+      }),
+    ).toBeNull();
+  });
+
+  it("computes relative monthly and yearly occurrences", () => {
+    expect(
+      nextOccurrence(
+        "2026-12-08T09:00:00.000Z",
+        "UTC",
+        "FREQ=MONTHLY;INTERVAL=1;BYDAY=2MO",
+        1,
+      ),
+    ).toBe("2027-01-11T09:00:00.000Z");
+
+    expect(
+      nextOccurrence(
+        "2026-11-27T09:00:00.000Z",
+        "UTC",
+        "FREQ=YEARLY;INTERVAL=1;BYMONTH=11;BYDAY=-1FR",
+        1,
+      ),
+    ).toBe("2027-11-26T09:00:00.000Z");
   });
 
   it("computes daily next occurrences in UTC", () => {

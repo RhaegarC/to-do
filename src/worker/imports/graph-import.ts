@@ -1,3 +1,10 @@
+import {
+  attachmentContentType,
+  isAttachmentCountAllowed,
+  isAttachmentSizeAllowed,
+  sanitizeFileName,
+} from "../../shared/attachments";
+import { MAX_ATTACHMENT_BYTES } from "../../shared/constants";
 import { nextSortKey } from "../../shared/lists";
 import type { ImportCounts } from "../../shared/imports";
 import type { GraphClient } from "./graph";
@@ -35,18 +42,32 @@ type TaskImportResult = {
   imported: boolean;
   steps: number;
   links: number;
+  attachments: number;
   recurrence: boolean;
+  recurrenceUnsupported: boolean;
   truncated: boolean;
   failed: boolean;
   skippedReasons: Record<string, number>;
+  errors: Array<{ graphId: string; message: string }>;
+  tokenExpired?: boolean;
+  pauseSeconds?: number;
   error?: string;
+};
+
+type AttachmentImportResult = {
+  attachments: number;
+  skippedReasons: Record<string, number>;
+  errors: Array<{ graphId: string; message: string }>;
+  tokenExpired?: boolean;
+  pauseSeconds?: number;
 };
 
 const GRAPH_LISTS_URL =
   "/me/todo/lists?$select=id,displayName,isOwner,isShared,wellknownListName&$top=10";
 const MAX_RECORDED_ERRORS = 5;
 const TASK_SELECT =
-  "id,title,body,importance,status,dueDateTime,startDateTime,reminderDateTime,completedDateTime,createdDateTime,lastModifiedDateTime,recurrence,checklistItems,linkedResources";
+  "id,title,body,importance,status,dueDateTime,startDateTime,reminderDateTime,completedDateTime,createdDateTime,lastModifiedDateTime,recurrence";
+const TASK_EXPAND = "checklistItems,linkedResources,attachments";
 
 function parseCursor(value: string | null): ImportCursor {
   if (!value) {
@@ -216,9 +237,302 @@ async function importList(
   return { localId: id, created: true, truncated: mapped.truncated };
 }
 
-async function importTask(
+async function storeAttachment(
+  bucket: R2Bucket,
+  key: string,
+  body: ReadableStream,
+  expectedBytes: number | null,
+  contentType: string,
+): Promise<void> {
+  // R2 requires a stream with a known length. Graph normally supplies
+  // content-length; metadata size is the fallback. Without either, buffer the
+  // bounded body rather than storing an unbounded object.
+  if (expectedBytes !== null && expectedBytes >= 0) {
+    const fixed = new FixedLengthStream(expectedBytes);
+    const piping = body.pipeTo(fixed.writable).catch(() => undefined);
+
+    try {
+      await bucket.put(key, fixed.readable, { httpMetadata: { contentType } });
+    } finally {
+      await piping;
+    }
+
+    return;
+  }
+
+  const bytes = await new Response(body).arrayBuffer();
+
+  if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+    throw new Error("attachment_too_large");
+  }
+
+  await bucket.put(key, bytes, { httpMetadata: { contentType } });
+}
+
+async function insertAttachmentRow(
   db: D1Database,
   job: ImportJobRecord,
+  taskLocalId: string,
+  graphId: string,
+  fileName: string,
+  contentType: string,
+  sizeBytes: number,
+  importStatus: "ready" | "skipped_too_large" | "skipped_error",
+  r2Key: string,
+): Promise<boolean> {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO attachments
+             (id, task_id, uploaded_by, r2_key, file_name, content_type, size_bytes,
+              import_status, graph_attachment_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          id,
+          taskLocalId,
+          job.userId,
+          r2Key,
+          fileName,
+          contentType,
+          Math.min(sizeBytes, MAX_ATTACHMENT_BYTES),
+          importStatus,
+          graphId,
+          now,
+        ),
+      db
+        .prepare(
+          "INSERT INTO graph_import_map (user_id, entity_type, graph_id, local_id, imported_at) VALUES (?, 'attachment', ?, ?, ?)",
+        )
+        .bind(job.userId, graphId, id, now),
+    ]);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function importTaskAttachments(
+  db: D1Database,
+  bucket: R2Bucket | undefined,
+  graph: GraphClient,
+  graphToken: string,
+  job: ImportJobRecord,
+  listGraphId: string,
+  taskGraphId: string,
+  taskLocalId: string,
+  attachments: Array<{
+    graphId: string;
+    fileName: string;
+    contentType: string;
+    sizeBytes: number;
+  }>,
+): Promise<AttachmentImportResult> {
+  const result: AttachmentImportResult = {
+    attachments: 0,
+    skippedReasons: {},
+    errors: [],
+  };
+  const skip = (reason: string) => {
+    result.skippedReasons[reason] = (result.skippedReasons[reason] ?? 0) + 1;
+  };
+  const countRow = await db
+    .prepare("SELECT COUNT(*) AS total FROM attachments WHERE task_id = ?")
+    .bind(taskLocalId)
+    .first<{ total: number }>();
+  let count = countRow?.total ?? 0;
+
+  for (const attachment of attachments) {
+    const prior = await graphId(db, job.userId, "attachment", attachment.graphId);
+
+    if (prior.tombstoned || prior.localId) {
+      skip(prior.tombstoned ? "tombstoned_attachment" : "mapped_attachment");
+      continue;
+    }
+
+    if (!isAttachmentCountAllowed(count)) {
+      skip("attachment_limit");
+      continue;
+    }
+
+    const fileName = sanitizeFileName(attachment.fileName);
+    const contentType = attachmentContentType(attachment.contentType);
+    const size = attachment.sizeBytes;
+
+    if (!isAttachmentSizeAllowed(size)) {
+      if (
+        await insertAttachmentRow(
+          db,
+          job,
+          taskLocalId,
+          attachment.graphId,
+          fileName,
+          contentType,
+          size,
+          "skipped_too_large",
+          `import-skipped/${crypto.randomUUID()}`,
+        )
+      ) {
+        count += 1;
+        skip("attachment_too_large");
+      } else {
+        result.errors.push({
+          graphId: attachment.graphId,
+          message: "Attachment metadata could not be saved",
+        });
+      }
+      continue;
+    }
+
+    if (!bucket || !graph.getBinary) {
+      result.errors.push({
+        graphId: attachment.graphId,
+        message: "Attachment storage is not configured",
+      });
+      continue;
+    }
+
+    const binary = await graph.getBinary(
+      graphToken,
+      `/me/todo/lists/${encodeURIComponent(listGraphId)}/tasks/${encodeURIComponent(
+        taskGraphId,
+      )}/attachments/${encodeURIComponent(attachment.graphId)}/$value`,
+    );
+
+    if (binary.status === "unauthorized") {
+      result.tokenExpired = true;
+      return result;
+    }
+
+    if (binary.status === "throttled") {
+      result.pauseSeconds = binary.retryAfterSeconds;
+      return result;
+    }
+
+    if (binary.status === "error") {
+      if (
+        await insertAttachmentRow(
+          db,
+          job,
+          taskLocalId,
+          attachment.graphId,
+          fileName,
+          contentType,
+          size,
+          "skipped_error",
+          `import-skipped/${crypto.randomUUID()}`,
+        )
+      ) {
+        count += 1;
+        skip("attachment_error");
+      }
+      result.errors.push({ graphId: attachment.graphId, message: binary.message });
+      continue;
+    }
+
+    const actualSize = binary.contentLength ?? size;
+
+    if (!isAttachmentSizeAllowed(actualSize)) {
+      await binary.body.cancel().catch(() => undefined);
+      if (
+        await insertAttachmentRow(
+          db,
+          job,
+          taskLocalId,
+          attachment.graphId,
+          fileName,
+          contentType,
+          actualSize,
+          "skipped_too_large",
+          `import-skipped/${crypto.randomUUID()}`,
+        )
+      ) {
+        count += 1;
+        skip("attachment_too_large");
+      }
+      continue;
+    }
+
+    const r2Key = `attachments/${crypto.randomUUID()}`;
+
+    try {
+      await storeAttachment(
+        bucket,
+        r2Key,
+        binary.body,
+        binary.contentLength ?? (size > 0 ? size : null),
+        contentType,
+      );
+    } catch (error) {
+      const tooLarge = error instanceof Error && error.message === "attachment_too_large";
+
+      if (
+        await insertAttachmentRow(
+          db,
+          job,
+          taskLocalId,
+          attachment.graphId,
+          fileName,
+          contentType,
+          actualSize,
+          tooLarge ? "skipped_too_large" : "skipped_error",
+          `import-skipped/${crypto.randomUUID()}`,
+        )
+      ) {
+        count += 1;
+        skip(tooLarge ? "attachment_too_large" : "attachment_error");
+      }
+
+      if (!tooLarge) {
+        result.errors.push({
+          graphId: attachment.graphId,
+          message: "Attachment download failed",
+        });
+      }
+
+      continue;
+    }
+
+    if (
+      !(await insertAttachmentRow(
+        db,
+        job,
+        taskLocalId,
+        attachment.graphId,
+        fileName,
+        contentType,
+        actualSize,
+        "ready",
+        r2Key,
+      ))
+    ) {
+      await bucket.delete(r2Key).catch(() => undefined);
+      result.errors.push({
+        graphId: attachment.graphId,
+        message: "Attachment metadata could not be saved",
+      });
+      continue;
+    }
+
+    count += 1;
+    result.attachments += 1;
+  }
+
+  return result;
+}
+
+async function importTask(
+  db: D1Database,
+  bucket: R2Bucket | undefined,
+  graph: GraphClient,
+  graphToken: string,
+  job: ImportJobRecord,
+  listGraphId: string,
   listLocalId: string,
   task: GraphTodoTask,
 ): Promise<TaskImportResult> {
@@ -232,31 +546,70 @@ async function importTask(
       imported: false,
       steps: 0,
       links: 0,
+      attachments: 0,
       recurrence: false,
+      recurrenceUnsupported: false,
       truncated: false,
       failed: true,
       skippedReasons,
+      errors: [],
       error: "Graph task is missing its id",
     };
   }
 
   const existing = await graphId(db, job.userId, "task", task.id);
 
-  if (existing.tombstoned || existing.localId) {
-    skip(existing.tombstoned ? "tombstoned_task" : "mapped_task");
+  if (existing.tombstoned) {
+    skip("tombstoned_task");
 
     return {
       imported: false,
       steps: 0,
       links: 0,
+      attachments: 0,
       recurrence: false,
+      recurrenceUnsupported: false,
       truncated: false,
       failed: false,
       skippedReasons,
+      errors: [],
     };
   }
 
   const mapped = mapGraphTask(task);
+
+  // A previously imported task can still gain attachments that were missing
+  // when an earlier tick was interrupted before the binary download finished.
+  if (existing.localId) {
+    skip("mapped_task");
+    const attachmentImport = await importTaskAttachments(
+      db,
+      bucket,
+      graph,
+      graphToken,
+      job,
+      listGraphId,
+      task.id,
+      existing.localId,
+      mapped.attachments,
+    );
+
+    return {
+      imported: false,
+      steps: 0,
+      links: 0,
+      attachments: attachmentImport.attachments,
+      recurrence: false,
+      recurrenceUnsupported: false,
+      truncated: false,
+      failed: false,
+      skippedReasons: { ...skippedReasons, ...attachmentImport.skippedReasons },
+      errors: attachmentImport.errors,
+      tokenExpired: attachmentImport.tokenExpired,
+      pauseSeconds: attachmentImport.pauseSeconds,
+    };
+  }
+
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const last = await db
@@ -264,6 +617,7 @@ async function importTask(
     .bind(listLocalId)
     .first<{ sort_key: string }>();
   const sortKey = nextSortKey(last?.sort_key ?? null);
+  const recurrenceSeriesId = mapped.recurrenceStatus === "ok" ? id : null;
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
@@ -272,7 +626,7 @@ async function importTask(
             importance, completed_at, completed_by, recurrence_raw, recurrence_rule,
             recurrence_time_zone, recurrence_import_status, series_id, occurrence_due_at,
             sort_key, version, created_by, created_at, updated_at, graph_task_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, NULL, ?, 1, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -287,8 +641,11 @@ async function importTask(
         mapped.completedAt,
         mapped.completedAt ? job.userId : null,
         mapped.recurrenceRaw,
-        mapped.dueTimeZone,
+        mapped.recurrenceRule,
+        mapped.recurrenceTimeZone,
         mapped.recurrenceStatus,
+        recurrenceSeriesId,
+        recurrenceSeriesId ? mapped.dueAt : null,
         sortKey,
         job.userId,
         mapped.createdAt ?? now,
@@ -374,27 +731,47 @@ async function importTask(
       imported: false,
       steps: 0,
       links: 0,
+      attachments: 0,
       recurrence: false,
+      recurrenceUnsupported: false,
       truncated: false,
       failed: true,
       skippedReasons,
+      errors: [],
       error: error instanceof Error ? error.message : "Task import failed",
     };
   }
+
+  const attachmentImport = await importTaskAttachments(
+    db,
+    bucket,
+    graph,
+    graphToken,
+    job,
+    listGraphId,
+    task.id,
+    id,
+    mapped.attachments,
+  );
 
   return {
     imported: true,
     steps: stepCount,
     links: linkCount,
+    attachments: attachmentImport.attachments,
     recurrence: Boolean(mapped.recurrenceRaw),
+    recurrenceUnsupported: mapped.recurrenceStatus === "unsupported",
     truncated: mapped.truncatedTitle || mapped.truncatedNotes,
     failed: false,
-    skippedReasons,
+    skippedReasons: { ...skippedReasons, ...attachmentImport.skippedReasons },
+    errors: attachmentImport.errors,
+    tokenExpired: attachmentImport.tokenExpired,
+    pauseSeconds: attachmentImport.pauseSeconds,
   };
 }
 
 export function createGraphImportProcessor(): ImportProcessor {
-  return async ({ db, job, graph, graphToken, cursor: cursorValue }) => {
+  return async ({ db, job, graph, graphToken, cursor: cursorValue, bucket }) => {
     const cursor = parseCursor(cursorValue);
     const counts: ImportCounts = {
       lists: 0,
@@ -402,6 +779,7 @@ export function createGraphImportProcessor(): ImportProcessor {
       steps: 0,
       linkedResources: 0,
       attachments: 0,
+      recurrenceUnsupported: 0,
       recurrences: 0,
       skipped: 0,
       truncated: 0,
@@ -580,7 +958,7 @@ export function createGraphImportProcessor(): ImportProcessor {
 
       const taskUrl =
         taskNextLink ??
-        `/me/todo/lists/${encodeURIComponent(currentList.id)}/tasks?$select=${TASK_SELECT}&$expand=checklistItems,linkedResources&$top=50`;
+        `/me/todo/lists/${encodeURIComponent(currentList.id)}/tasks?$select=${TASK_SELECT}&$expand=${TASK_EXPAND}&$top=50`;
       const response = await graph.get<GraphPage<GraphTodoTask>>(graphToken, taskUrl);
       const failure = mapFailure(response, snapshot());
 
@@ -596,9 +974,22 @@ export function createGraphImportProcessor(): ImportProcessor {
       // tick. Splitting a page would need a persisted offset; without one the
       // remaining tasks on the page would be lost when the next link is saved.
       for (const task of response.data.value) {
-        const imported = await importTask(db, job, currentListLocalId ?? "", task);
+        const imported = await importTask(
+          db,
+          bucket,
+          graph,
+          graphToken,
+          job,
+          currentList.id,
+          currentListLocalId ?? "",
+          task,
+        );
         processedTasks += 1;
         recordSkips(imported.skippedReasons);
+
+        for (const attachmentError of imported.errors) {
+          recordError("attachment", attachmentError.graphId, attachmentError.message);
+        }
 
         if (imported.failed) {
           recordError(
@@ -606,19 +997,31 @@ export function createGraphImportProcessor(): ImportProcessor {
             task.id ?? "unknown",
             imported.error ?? "Task import failed",
           );
-          continue;
+        } else if (imported.imported) {
+          counts.tasks = (counts.tasks ?? 0) + 1;
+          counts.steps = (counts.steps ?? 0) + imported.steps;
+          counts.linkedResources =
+            (counts.linkedResources ?? 0) + imported.links;
+          counts.attachments = (counts.attachments ?? 0) + imported.attachments;
+          counts.recurrences = (counts.recurrences ?? 0) + (imported.recurrence ? 1 : 0);
+          counts.recurrenceUnsupported =
+            (counts.recurrenceUnsupported ?? 0) +
+            (imported.recurrenceUnsupported ? 1 : 0);
+          counts.truncated = (counts.truncated ?? 0) + (imported.truncated ? 1 : 0);
         }
 
-        if (!imported.imported) {
-          continue;
+        if (imported.tokenExpired) {
+          return { status: "token_expired", ...snapshot() };
         }
 
-        counts.tasks = (counts.tasks ?? 0) + 1;
-        counts.steps = (counts.steps ?? 0) + imported.steps;
-        counts.linkedResources =
-          (counts.linkedResources ?? 0) + imported.links;
-        counts.recurrences = (counts.recurrences ?? 0) + (imported.recurrence ? 1 : 0);
-        counts.truncated = (counts.truncated ?? 0) + (imported.truncated ? 1 : 0);
+        if (imported.pauseSeconds) {
+          return {
+            status: "paused",
+            reason: "throttled",
+            retryAfterSeconds: imported.pauseSeconds,
+            ...snapshot(),
+          };
+        }
       }
 
       taskNextLink = response.data["@odata.nextLink"] ?? null;

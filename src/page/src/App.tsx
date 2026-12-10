@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Calendar,
   Check,
+  CloudDownload,
   Download,
   GripVertical,
   ListChecks,
@@ -68,6 +69,7 @@ import { uuidv7 } from "../../shared/ids";
 import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
 import MembersDialog from "./MembersDialog";
 import AttachmentPane from "./AttachmentPane";
+import ImportDialog from "./ImportDialog";
 import { fetchMyInvites, type PendingInvite } from "./api/invites";
 import InvitePage from "./InvitePage";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
@@ -622,6 +624,7 @@ export default function App() {
         onSignOut={() => {
           handleSignOut().catch(() => setError("Sign-out could not be completed."));
         }}
+        onImported={() => setReloadKey((value) => value + 1)}
       />
 
       {needRefresh && (
@@ -660,6 +663,7 @@ type WorkspaceProps = {
   installAvailable: boolean;
   onInstall: () => void;
   onSignOut: () => void;
+  onImported: () => void;
 };
 
 function Workspace({
@@ -675,6 +679,7 @@ function Workspace({
   installAvailable,
   onInstall,
   onSignOut,
+  onImported,
 }: WorkspaceProps) {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -725,6 +730,7 @@ function Workspace({
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
@@ -1875,6 +1881,16 @@ function Workspace({
           )}
         </nav>
 
+        <button
+          className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#3b3a39] dark:text-[#69a7ff]"
+          onClick={() => setImportOpen(true)}
+          disabled={offline}
+          title={offline ? "Connect to the internet to import" : undefined}
+        >
+          <CloudDownload className="size-[18px]" aria-hidden="true" />
+          Import from Microsoft To Do
+        </button>
+
         {installAvailable && (
           <button
             className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] dark:border-[#3b3a39] dark:text-[#69a7ff]"
@@ -2438,6 +2454,15 @@ function Workspace({
           busy={taskBusy}
           onClose={() => setTaskToDelete(null)}
           onConfirm={() => removeTask(taskToDelete)}
+        />
+      )}
+
+      {importOpen && (
+        <ImportDialog
+          account={account}
+          token={token}
+          onClose={() => setImportOpen(false)}
+          onImported={onImported}
         />
       )}
     </main>

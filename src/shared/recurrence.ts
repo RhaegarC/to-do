@@ -18,10 +18,27 @@ export type ParsedRecurrence = {
   frequency: RecurrenceFrequency;
   interval: number;
   weekdays: number[];
+  ordinal: number | null;
   monthDay: number | null;
   month: number | null;
   until: string | null;
   count: number | null;
+};
+
+export type GraphRecurrence = {
+  pattern?: {
+    type?: string;
+    interval?: number;
+    daysOfWeek?: string[];
+    dayOfMonth?: number;
+    month?: number;
+    index?: string;
+  };
+  range?: {
+    type?: string;
+    endDate?: string;
+    numberOfOccurrences?: number;
+  };
 };
 
 const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const;
@@ -91,10 +108,12 @@ export function parseRecurrenceRule(rule: string): ParsedRecurrence | null {
     return null;
   }
 
-  const weekdays = (values.get("BYDAY") ?? "")
+  const byDay = values.get("BYDAY") ?? "";
+  const weekdays = byDay
     .split(",")
-    .map((day) => WEEKDAY_TO_NUMBER[day.toUpperCase()])
+    .map((day) => WEEKDAY_TO_NUMBER[day.replace(/^[+-]?\d/, "").toUpperCase()])
     .filter((day): day is number => day !== undefined);
+  const ordinalMatch = /^([+-]?\d)([A-Z]{2})$/.exec(byDay.split(",")[0] ?? "");
   const until = values.get("UNTIL");
   const count = Number(values.get("COUNT"));
   const monthDay = Number(values.get("BYMONTHDAY"));
@@ -104,11 +123,129 @@ export function parseRecurrenceRule(rule: string): ParsedRecurrence | null {
     frequency: frequencyValue,
     interval: Math.max(1, Number(values.get("INTERVAL") ?? "1") || 1),
     weekdays,
+    ordinal: ordinalMatch ? Number(ordinalMatch[1]) : null,
     monthDay: Number.isInteger(monthDay) && monthDay > 0 ? monthDay : null,
     month: Number.isInteger(month) && month > 0 ? month : null,
     until: until ? until.slice(0, 8) : null,
     count: Number.isInteger(count) && count > 0 ? count : null,
   };
+}
+
+const GRAPH_WEEKDAYS: Record<string, string> = {
+  sunday: "SU",
+  monday: "MO",
+  tuesday: "TU",
+  wednesday: "WE",
+  thursday: "TH",
+  friday: "FR",
+  saturday: "SA",
+};
+const GRAPH_INDEX: Record<string, number> = {
+  first: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  last: -1,
+};
+
+/**
+ * Convert a Graph `patternedRecurrence` into the RRULE shape this app
+ * understands. Relative monthly/yearly patterns are represented as an
+ * ordinal BYDAY (for example `2MO`); unsupported or malformed patterns return
+ * null and the caller keeps the raw JSON with an `unsupported` status.
+ */
+export function graphRecurrenceToRule(value: unknown): string | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const recurrence = value as GraphRecurrence;
+  const pattern = recurrence.pattern;
+  const range = recurrence.range;
+
+  if (!pattern?.type || !range?.type) {
+    return null;
+  }
+
+  const type = pattern.type.toLowerCase();
+  const interval = Math.max(1, Math.floor(pattern.interval ?? 1));
+  const days = (pattern.daysOfWeek ?? [])
+    .map((day) => GRAPH_WEEKDAYS[day.toLowerCase()])
+    .filter((day): day is string => Boolean(day));
+  const weekday = days[0];
+  const index = GRAPH_INDEX[(pattern.index ?? "").toLowerCase()];
+  const frequency = (
+    {
+      daily: "DAILY",
+      weekly: "WEEKLY",
+      absolutemonthly: "MONTHLY",
+      relativemonthly: "MONTHLY",
+      absoluteyearly: "YEARLY",
+      relativeyearly: "YEARLY",
+    } as Record<string, string>
+  )[type];
+
+  if (!frequency) {
+    return null;
+  }
+
+  const parts = [`FREQ=${frequency}`, `INTERVAL=${interval}`];
+
+  if (type === "daily") {
+    // No BY* clause is needed.
+  } else if (type === "weekly") {
+    if (!days.length) {
+      return null;
+    }
+    parts.push(`BYDAY=${days.join(",")}`);
+  } else if (type === "absolutemonthly") {
+    if (!pattern.dayOfMonth || pattern.dayOfMonth > 31) {
+      return null;
+    }
+    parts.push(`BYMONTHDAY=${pattern.dayOfMonth}`);
+  } else if (type === "relativemonthly") {
+    if (!weekday || !index || days.length > 1) {
+      return null;
+    }
+    parts.push(`BYDAY=${index}${weekday}`);
+  } else if (type === "absoluteyearly") {
+    if (
+      !pattern.month ||
+      pattern.month > 12 ||
+      !pattern.dayOfMonth ||
+      pattern.dayOfMonth > 31
+    ) {
+      return null;
+    }
+    parts.push(`BYMONTH=${pattern.month}`, `BYMONTHDAY=${pattern.dayOfMonth}`);
+  } else if (type === "relativeyearly") {
+    if (!weekday || !index || days.length > 1 || !pattern.month || pattern.month > 12) {
+      return null;
+    }
+    parts.push(`BYMONTH=${pattern.month}`, `BYDAY=${index}${weekday}`);
+  }
+
+  const rangeType = range.type.toLowerCase();
+
+  if (rangeType === "numbered") {
+    const count = Math.floor(range.numberOfOccurrences ?? 0);
+
+    if (count < 1) {
+      return null;
+    }
+
+    parts.push(`COUNT=${count}`);
+  } else if (rangeType === "enddate") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(range.endDate ?? "")) {
+      return null;
+    }
+
+    parts.push(`UNTIL=${range.endDate!.replace(/-/g, "")}T235959Z`);
+  } else if (rangeType !== "noend") {
+    return null;
+  }
+
+  return parts.join(";");
 }
 
 type LocalParts = {
@@ -270,6 +407,28 @@ function nextWeekly(parts: LocalParts, parsed: ParsedRecurrence): LocalParts {
   return addDays(parts, 7 * parsed.interval);
 }
 
+function nthWeekdayOfMonth(
+  year: number,
+  month: number,
+  weekday: number,
+  ordinal: number,
+): number | null {
+  if (ordinal === -1) {
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const lastWeekday = new Date(Date.UTC(year, month - 1, lastDay)).getUTCDay();
+    return lastDay - ((lastWeekday - weekday + 7) % 7);
+  }
+
+  if (ordinal < 1 || ordinal > 5) {
+    return null;
+  }
+
+  const firstWeekday = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  const day = 1 + ((weekday - firstWeekday + 7) % 7) + (ordinal - 1) * 7;
+
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate() ? day : null;
+}
+
 function nextLocalParts(
   parts: LocalParts,
   parsed: ParsedRecurrence,
@@ -283,6 +442,31 @@ function nextLocalParts(
   }
 
   if (parsed.frequency === "monthly") {
+    if (parsed.ordinal !== null && parsed.weekdays.length) {
+      for (let index = 1; index <= 24; index += 1) {
+        const target = new Date(
+          Date.UTC(parts.year, parts.month - 1 + index * parsed.interval, 1),
+        );
+        const day = nthWeekdayOfMonth(
+          target.getUTCFullYear(),
+          target.getUTCMonth() + 1,
+          parsed.weekdays[0]!,
+          parsed.ordinal,
+        );
+
+        if (day) {
+          return {
+            ...parts,
+            year: target.getUTCFullYear(),
+            month: target.getUTCMonth() + 1,
+            day,
+          };
+        }
+      }
+
+      return null;
+    }
+
     if (!parsed.monthDay) {
       return null;
     }
@@ -299,6 +483,20 @@ function nextLocalParts(
   }
 
   const month = parsed.month ?? parts.month;
+
+  if (parsed.ordinal !== null && parsed.weekdays.length) {
+    for (let index = 1; index <= 24; index += 1) {
+      const year = parts.year + index * parsed.interval;
+      const day = nthWeekdayOfMonth(year, month, parsed.weekdays[0]!, parsed.ordinal);
+
+      if (day) {
+        return { ...parts, year, month, day };
+      }
+    }
+
+    return null;
+  }
+
   const day = parsed.monthDay ?? parts.day;
 
   for (let index = 1; index <= 24; index += 1) {
@@ -369,9 +567,31 @@ export function recurrenceSummary(rule: string): string {
       summary += ` on ${days}`;
     }
   } else if (parsed.frequency === "monthly") {
-    summary = `${parsed.interval > 1 ? interval : ""}monthly on day ${parsed.monthDay ?? 1}`;
+    const ordinal = parsed.ordinal
+      ? ["", "first", "second", "third", "fourth", "fifth", "last"][
+          parsed.ordinal === -1 ? 6 : parsed.ordinal
+        ]
+      : null;
+    summary = parsed.ordinal && ordinal
+      ? `${parsed.interval > 1 ? interval : ""}monthly on the ${ordinal} ${
+          ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][
+            parsed.weekdays[0] ?? 0
+          ]
+        }`
+      : `${parsed.interval > 1 ? interval : ""}monthly on day ${parsed.monthDay ?? 1}`;
   } else {
-    summary = `${parsed.interval > 1 ? interval : ""}yearly on ${parsed.month ?? 1}/${parsed.monthDay ?? 1}`;
+    const ordinal = parsed.ordinal
+      ? ["", "first", "second", "third", "fourth", "fifth", "last"][
+          parsed.ordinal === -1 ? 6 : parsed.ordinal
+        ]
+      : null;
+    summary = parsed.ordinal && ordinal
+      ? `${parsed.interval > 1 ? interval : ""}yearly on the ${ordinal} ${
+          ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][
+            parsed.weekdays[0] ?? 0
+          ]
+        } of month ${parsed.month ?? 1}`
+      : `${parsed.interval > 1 ? interval : ""}yearly on ${parsed.month ?? 1}/${parsed.monthDay ?? 1}`;
   }
 
   if (parsed.count) {

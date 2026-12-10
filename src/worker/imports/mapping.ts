@@ -1,3 +1,41 @@
+import { graphRecurrenceToRule } from "../../shared/recurrence";
+
+// Graph can return Windows time-zone names. Intl only understands IANA names,
+// so map the common zones To Do returns before asking Intl to validate.
+const WINDOWS_TIME_ZONES: Record<string, string> = {
+  "Dateline Standard Time": "Etc/GMT+12",
+  "Hawaiian Standard Time": "Pacific/Honolulu",
+  "Alaskan Standard Time": "America/Anchorage",
+  "Pacific Standard Time": "America/Los_Angeles",
+  "US Mountain Standard Time": "America/Phoenix",
+  "Mountain Standard Time": "America/Denver",
+  "Central Standard Time": "America/Chicago",
+  "Central America Standard Time": "America/Guatemala",
+  "Eastern Standard Time": "America/New_York",
+  "Atlantic Standard Time": "America/Halifax",
+  "Newfoundland Standard Time": "America/St_Johns",
+  "E. South America Standard Time": "America/Sao_Paulo",
+  "Argentina Standard Time": "America/Argentina/Buenos_Aires",
+  "GMT Standard Time": "Europe/London",
+  "W. Europe Standard Time": "Europe/Berlin",
+  "Central Europe Standard Time": "Europe/Budapest",
+  "Romance Standard Time": "Europe/Paris",
+  "E. Europe Standard Time": "Europe/Chisinau",
+  "FLE Standard Time": "Europe/Kyiv",
+  "Turkey Standard Time": "Europe/Istanbul",
+  "Russian Standard Time": "Europe/Moscow",
+  "Arab Standard Time": "Asia/Riyadh",
+  "Arabian Standard Time": "Asia/Dubai",
+  "Iran Standard Time": "Asia/Tehran",
+  "India Standard Time": "Asia/Kolkata",
+  "Pakistan Standard Time": "Asia/Karachi",
+  "China Standard Time": "Asia/Shanghai",
+  "Tokyo Standard Time": "Asia/Tokyo",
+  "Korea Standard Time": "Asia/Seoul",
+  "AUS Eastern Standard Time": "Australia/Sydney",
+  "New Zealand Standard Time": "Pacific/Auckland",
+};
+
 export type GraphDateTime = {
   dateTime: string;
   timeZone?: string;
@@ -18,6 +56,13 @@ export type GraphLinkedResource = {
 };
 
 export type GraphRecurrence = Record<string, unknown>;
+
+export type GraphAttachment = {
+  id: string;
+  name?: string;
+  contentType?: string;
+  size?: number;
+};
 
 export type GraphTodoList = {
   id: string;
@@ -42,6 +87,7 @@ export type GraphTodoTask = {
   recurrence?: GraphRecurrence | null;
   checklistItems?: GraphChecklistItem[];
   linkedResources?: GraphLinkedResource[];
+  attachments?: GraphAttachment[];
 };
 
 export type MappedTask = {
@@ -54,7 +100,9 @@ export type MappedTask = {
   importance: "low" | "normal" | "high";
   completedAt: string | null;
   recurrenceRaw: string | null;
-  recurrenceStatus: "none" | "unsupported";
+  recurrenceRule: string | null;
+  recurrenceTimeZone: string | null;
+  recurrenceStatus: "none" | "ok" | "unsupported";
   createdAt: string | null;
   updatedAt: string | null;
   steps: Array<{ graphId: string; title: string; isCompleted: boolean }>;
@@ -63,6 +111,12 @@ export type MappedTask = {
     displayName: string | null;
     applicationName: string | null;
     url: string;
+  }>;
+  attachments: Array<{
+    graphId: string;
+    fileName: string;
+    contentType: string;
+    sizeBytes: number;
   }>;
   truncatedTitle: boolean;
   truncatedNotes: boolean;
@@ -150,7 +204,10 @@ function normalizeDateTime(value: GraphDateTime | null | undefined): string | nu
   }
 
   if (!/(?:Z|[+-]\d{2}:\d{2})$/.test(value.dateTime)) {
-    const zoned = zonedWallTimeToIso(value.dateTime, value.timeZone);
+    const zoned = zonedWallTimeToIso(
+      value.dateTime,
+      normalizeTimeZone(value.timeZone) ?? undefined,
+    );
 
     if (zoned) {
       return zoned;
@@ -167,6 +224,25 @@ function normalizeDateTime(value: GraphDateTime | null | undefined): string | nu
 
 function graphImportance(value: string | undefined): "low" | "normal" | "high" {
   return value === "low" || value === "high" ? value : "normal";
+}
+
+function normalizeTimeZone(value: string | undefined): string | null {
+  if (!value) {
+    return "UTC";
+  }
+
+  if (["UTC", "Etc/UTC", "utc"].includes(value)) {
+    return "UTC";
+  }
+
+  const candidate = WINDOWS_TIME_ZONES[value] ?? value;
+
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate }).format(new Date());
+    return candidate;
+  } catch {
+    return null;
+  }
 }
 
 export function mapGraphList(list: GraphTodoList): {
@@ -189,11 +265,21 @@ export function mapGraphTask(task: GraphTodoTask): MappedTask {
   const rawTitle = (task.title || "Imported task").trim() || "Imported task";
   const rawNotes = task.body?.content ?? "";
   const recurrence = task.recurrence ?? null;
+  const dueAt = normalizeDateTime(task.dueDateTime);
+  const recurrenceTimeZone = recurrence
+    ? normalizeTimeZone(task.dueDateTime?.timeZone)
+    : null;
+  const normalizedRule = recurrence ? graphRecurrenceToRule(recurrence) : null;
+  const recurrenceStatus = !recurrence
+    ? "none"
+    : normalizedRule && dueAt && recurrenceTimeZone
+      ? "ok"
+      : "unsupported";
 
   return {
     title: rawTitle.slice(0, 1_000),
     notes: rawNotes.slice(0, 100_000),
-    dueAt: normalizeDateTime(task.dueDateTime),
+    dueAt,
     dueTimeZone: task.dueDateTime?.timeZone ?? null,
     startAt: normalizeDateTime(task.startDateTime),
     reminderAt: normalizeDateTime(task.reminderDateTime),
@@ -201,7 +287,9 @@ export function mapGraphTask(task: GraphTodoTask): MappedTask {
     completedAt:
       task.status === "completed" ? normalizeDateTime(task.completedDateTime) : null,
     recurrenceRaw: recurrence ? JSON.stringify(recurrence) : null,
-    recurrenceStatus: recurrence ? "unsupported" : "none",
+    recurrenceRule: recurrenceStatus === "ok" ? normalizedRule : null,
+    recurrenceTimeZone,
+    recurrenceStatus,
     createdAt: normalizeDateTime(
       task.createdDateTime ? { dateTime: task.createdDateTime } : null,
     ),
@@ -219,6 +307,14 @@ export function mapGraphTask(task: GraphTodoTask): MappedTask {
       applicationName: link.applicationName ?? null,
       url: link.webUrl,
     })),
+    attachments: (task.attachments ?? [])
+      .filter((attachment) => Boolean(attachment.id))
+      .map((attachment) => ({
+        graphId: attachment.id,
+        fileName: attachment.name ?? "attachment",
+        contentType: attachment.contentType ?? "application/octet-stream",
+        sizeBytes: Number.isFinite(attachment.size) ? Math.max(0, attachment.size!) : 0,
+      })),
     truncatedTitle: rawTitle.length > 1_000,
     truncatedNotes: rawNotes.length > 100_000,
   };
