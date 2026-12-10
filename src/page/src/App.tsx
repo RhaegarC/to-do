@@ -67,6 +67,7 @@ import {
 import { uuidv7 } from "../../shared/ids";
 import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
 import MembersDialog from "./MembersDialog";
+import AttachmentPane from "./AttachmentPane";
 import { fetchMyInvites, type PendingInvite } from "./api/invites";
 import InvitePage from "./InvitePage";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
@@ -2374,6 +2375,8 @@ function Workspace({
         <TaskDetail
           task={selectedTask}
           listName={selectedTask.listName ?? selected?.name ?? activeViewLabel ?? "Tasks"}
+          token={token}
+          offline={offline}
           canWrite={selectedTaskCanWrite}
           myDay={myDayTaskIds.has(selectedTask.id)}
           myDayDisabled={offline}
@@ -2754,6 +2757,8 @@ function repeatDraft(task: ApiTask): RepeatDraft {
 type TaskDetailProps = {
   task: ApiTask;
   listName: string;
+  token: string;
+  offline: boolean;
   canWrite: boolean;
   myDay: boolean;
   myDayDisabled: boolean;
@@ -2775,6 +2780,8 @@ type TaskDetailProps = {
 function TaskDetail({
   task,
   listName,
+  token,
+  offline,
   canWrite,
   myDay,
   myDayDisabled,
@@ -3363,6 +3370,13 @@ function TaskDetail({
             aria-label="Task notes"
           />
         </label>
+
+        <AttachmentPane
+          taskId={task.id}
+          token={token}
+          canWrite={canWrite}
+          offline={offline}
+        />
 
         {canWrite && (
           <button
