@@ -1,6 +1,6 @@
 # Feature 14 — Recurrence engine
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 14
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-RC-01–FR-RC-08, FR-LT-07
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The repeat
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The repeat
 editor, series confirmation, and recurrence summary in the task detail are UI-bearing.
 
 ## Summary
