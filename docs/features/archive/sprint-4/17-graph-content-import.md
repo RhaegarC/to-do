@@ -1,6 +1,6 @@
 # Feature 17 — Graph content import
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 17
 
