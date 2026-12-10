@@ -1,6 +1,6 @@
 # Feature 18 — Graph attachments, recurrence, and wizard
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 18
 
