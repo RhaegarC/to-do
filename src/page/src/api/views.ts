@@ -5,7 +5,7 @@ export type SmartView = "my-day" | "planned" | "important" | "tasks" | "complete
 
 export type ViewTask = ApiTask & {
   listName: string;
-  listRole: "owner" | "editor" | "viewer";
+  listRole: "owner" | "editor";
 };
 
 export type ViewGroup = {

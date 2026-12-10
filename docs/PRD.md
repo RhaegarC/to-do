@@ -306,7 +306,7 @@ required for v1.
 
 - **FR-LT-01 — Lists.** Users can create, rename, reorder, and delete lists. A list name is 1–200
   characters after trimming. Only the owner may rename or delete a list.
-  *Acceptance:* CRUD works; deletion hard-deletes the list and all children; a viewer gets 403/404.
+  *Acceptance:* CRUD works; deletion hard-deletes the list and all children; a non-owner attempting list administration gets 403, and a non-member gets 404.
 - **FR-LT-02 — Tasks.** A task has: title (1–1,000 chars), notes (plain text, ≤100,000 chars),
   optional due date/time with IANA timezone, optional start date/time, optional reminder timestamp
   (stored, not scheduled), importance (`low`, `normal`, `high`), completion state, steps,
@@ -315,7 +315,7 @@ required for v1.
 - **FR-LT-03 — Completion.** Any editor may complete or reopen a task. Completion sets
   `completed_at` and `completed_by`; reopening clears both. Completion is shared/global for the
   list.
-  *Acceptance:* two members see the same completed state; a viewer cannot complete.
+  *Acceptance:* every member sees the same completed state; non-members get 404.
 - **FR-LT-04 — Steps.** Tasks support up to 200 ordered checklist steps (title 1–500 chars,
   completed flag). Any editor may add, edit, reorder, complete, and delete steps.
   *Acceptance:* step order persists; deleting a task cascades to steps.
@@ -357,27 +357,29 @@ required for v1.
 
 ### 7.4 Sharing and permissions (FR-SH)
 
-- **FR-SH-01 — Roles.** Three roles: **owner**, **editor**, **viewer**. The full matrix is in
-  Appendix B. Only the owner may invite, manage members, rename/delete the list, or transfer
-  ownership. Editors may write anywhere within the list's tasks. Viewers are read-only.
-- **FR-SH-02 — Invitations.** The owner invites by email with a role of editor or viewer. An invite
-  is a random 256-bit token; only its SHA-256 hash is stored. It expires after 7 days. Resending
-  issues a new token and invalidates the old one; revoking is immediate.
+- **FR-SH-01 — Roles.** Two user-facing roles: **owner** and **member**. Every member can view and
+  edit all tasks, steps, notes, and attachments in the shared list, exactly as the owner can. Only
+  the owner may invite, manage members, rename/delete the list, or transfer ownership. The internal
+  `list_members.role` value `editor` represents a member; there is no separate read-only role. The
+  full matrix is in Appendix B.
+- **FR-SH-02 — Invitations.** The owner invites a person by email; there is no role choice. An
+  invite is a random 256-bit token; only its SHA-256 hash is stored. It expires after 7 days.
+  Resending issues a new token and invalidates the old one; revoking is immediate.
   *Acceptance:* expired/revoked/unknown tokens all return the same enumeration-safe response.
 - **FR-SH-03 — Acceptance.** Acceptance requires a signed-in user and a valid token. If the user has
   a verified email claim, it must match the invite email case-insensitively. If the account has no
   email-like claim, possession of the token is sufficient and the owner sees the accepting account.
   The invite preview is public but rate-limited and requires the token.
   *Acceptance:* a mismatched account is offered account switching, not silently added.
-- **FR-SH-04 — Membership lifecycle.** The owner can remove a member and change an editor/viewer
-  role. A member can leave. The owner cannot leave; they must transfer ownership or delete the list.
+- **FR-SH-04 — Membership lifecycle.** The owner can remove a member. A member can leave. The owner
+  cannot leave; they must transfer ownership or delete the list. There is no role selector.
   Removing a member invalidates their access immediately; their cached list data is purged on the
   next 403/404.
-- **FR-SH-05 — Ownership transfer.** The owner may transfer to any active editor or viewer. The
-  recipient becomes owner; the previous owner becomes an editor. This is atomic.
+- **FR-SH-05 — Ownership transfer.** The owner may transfer to any active member. The recipient
+  becomes owner; the previous owner becomes a member. This is atomic.
 - **FR-SH-06 — Non-member responses.** Non-members receive 404 for lists, tasks, steps, and
-  attachments, so the existence of a resource is not disclosed. Authenticated members without
-  sufficient role receive 403 for write actions.
+  attachments, so the existence of a resource is not disclosed. Members attempting owner-only
+  actions receive 403.
 - **FR-SH-07 — No public sharing.** There are no anonymous list links and no public write paths.
 - **FR-SH-08 — Shared completion.** Completion and reopening are list-global, regardless of who
   created the task.
@@ -415,7 +417,7 @@ required for v1.
 - **FR-AT-01 — Upload.** An editor can upload a file up to **25 MB** to a task via the Worker. The
   Worker streams the body to R2; the file is never buffered whole in memory.
   *Acceptance:* a 25 MB file round-trips; a 25 MB + 1 byte file is rejected with 413.
-- **FR-AT-02 — Limits.** Maximum 50 attachments per task. Filename ≤255 characters and sanitized
+- **FR-AT-02 — Limits.** Maximum 5 attachments per task. Filename ≤255 characters and sanitized
   for storage/response. Content type is stored but never trusted for rendering.
 - **FR-AT-03 — Download.** Only current list members may download. Responses use
   `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, a sanitized filename,
@@ -584,8 +586,7 @@ verification protocol.
 - An **Offline** banner states what is readable and what is writable.
 - A **Conflict** banner appears on a task with a review-draft action.
 - An **Import** screen shows phase, counts, elapsed time, pause/resume, and cancel.
-- A **Shared list** banner on the detail pane shows the user's role and, for viewers, why editing is
-  unavailable.
+- A **Shared list** banner on the detail pane states that all members can edit the list's items.
 
 ### 8.3 Interaction
 
@@ -677,7 +678,7 @@ integers 0/1. D1 always enforces foreign keys.
 |---|---|---|
 | `list_id` | TEXT | FK `lists(id)` ON DELETE CASCADE |
 | `user_id` | TEXT | FK `users(id)` ON DELETE CASCADE |
-| `role` | TEXT | NOT NULL CHECK in (`owner`,`editor`,`viewer`) |
+| `role` | TEXT | NOT NULL CHECK in (`owner`,`editor`) |
 | `joined_at` | TEXT | NOT NULL |
 
 - `PRIMARY KEY(list_id, user_id)`.
@@ -691,7 +692,7 @@ integers 0/1. D1 always enforces foreign keys.
 | `id` | TEXT | PK |
 | `list_id` | TEXT | NOT NULL, FK `lists(id)` ON DELETE CASCADE |
 | `invited_email` | TEXT | NOT NULL, lowercase |
-| `role` | TEXT | NOT NULL CHECK in (`editor`,`viewer`) |
+| `role` | TEXT | NOT NULL CHECK = `editor` |
 | `token_hash` | TEXT | NOT NULL UNIQUE (SHA-256 of the raw token) |
 | `invited_by` | TEXT | NULL, FK `users(id)` ON DELETE SET NULL |
 | `created_at` | TEXT | NOT NULL |
@@ -977,7 +978,7 @@ integers 0/1. D1 always enforces foreign keys.
 | POST | `/imports/:id/cancel` | owner | Cancel job |
 | DELETE | `/imports/history` | bearer | Reset import map + tombstones |
 | GET | `/lists/:id/members` | member | Member list |
-| POST | `/lists/:id/invites` | owner | Invite `{ email, role }` |
+| POST | `/lists/:id/invites` | owner | Invite `{ email }`; joins as a member/editor |
 | GET | `/lists/:id/invites` | owner | Pending and accepted invites for the list |
 | DELETE | `/lists/:id/invites/:inviteId` | owner | Revoke |
 | POST | `/lists/:id/invites/:inviteId/resend` | owner | New token + email |
@@ -985,7 +986,6 @@ integers 0/1. D1 always enforces foreign keys.
 | POST | `/invites/:token/accept` | bearer | Accept invite |
 | DELETE | `/lists/:id/members/:userId` | owner | Remove member |
 | POST | `/lists/:id/leave` | member (not owner) | Leave a shared list |
-| PATCH | `/lists/:id/members/:userId` | owner | Change editor/viewer role |
 | POST | `/lists/:id/transfer` | owner | Transfer ownership |
 
 ### 10.3 Import tick contract
@@ -1185,7 +1185,7 @@ direction.
 - Authorization is centralized in a single membership resolver used by every route. There is no
   route that trusts a list ID, task ID, attachment ID, or role from the client without a membership
   lookup.
-- Role checks: owner-only actions are explicit; editor writes require editor or owner; viewer
+- Role checks: owner-only administration is explicit; every member can write list items;
   reads require any membership.
 
 ### 12.3 Secrets and configuration
@@ -1305,7 +1305,7 @@ below.
 ### 13.3 TDD hot spots (test-first required)
 
 1. **Authorization and ownership:** role matrix on lists, tasks, steps, attachments, members,
-   invites, transfer, export; non-member 404; viewer 403.
+   invites, transfer, export; non-member 404; non-owner administration 403.
 2. **Token validation:** signature, issuer/`tid` binding, audience, scope, expiry, algorithm,
    consumer tenant, malformed token.
 3. **Invite acceptance:** valid, expired, revoked, wrong email, no-email claim, already a member,
@@ -1421,7 +1421,7 @@ the app installs.
 
 Memberships, invites, roles, Resend, polling, the permission matrix.
 
-**Exit:** owner/editor/viewer matrix and IDOR tests pass; invite/accept/revoke/resend/transfer
+**Exit:** owner/member access and IDOR tests pass; invite/accept/revoke/resend/transfer
 lifecycle works across two tenants.
 
 ### M3 — Import
@@ -1522,25 +1522,24 @@ features.
 
 ### Appendix B — Permission matrix
 
-| Action | Owner | Editor | Viewer | Non-member |
-|---|---|---|---|---|
-| View list, tasks, steps, attachments | Yes | Yes | Yes | 404 |
-| Create/edit/reorder/complete/delete task | Yes | Yes | No (403) | 404 |
-| Create/edit/delete steps | Yes | Yes | No | 404 |
-| Upload/download attachments | Yes | Yes | Download only | 404 |
-| Delete attachments | Yes | Yes | No | 404 |
-| Add/remove own My Day | Yes | Yes | Yes | 404 |
-| Read/write notes | Yes | Yes | Read only | 404 |
-| Search within accessible lists | Yes | Yes | Yes | Scoped out |
-| Invite members | Yes | No | No | 404 |
-| Revoke/resend invites | Yes | No | No | 404 |
-| Change member roles | Yes | No | No | 404 |
-| Remove members | Yes | No | No | 404 |
-| Leave list | No (must transfer/delete) | Yes | Yes | — |
-| Rename/reorder list | Yes | No | No | 404 |
-| Delete list | Yes | No | No | 404 |
-| Transfer ownership | Yes | No | No | 404 |
-| Export everything accessible | Yes | Yes | Yes | — |
+| Action | Owner | Member | Non-member |
+|---|---|---|---|
+| View list, tasks, steps, attachments | Yes | Yes | 404 |
+| Create/edit/reorder/complete/delete task | Yes | Yes | 404 |
+| Create/edit/delete steps | Yes | Yes | 404 |
+| Upload/download attachments | Yes | Yes | 404 |
+| Delete attachments | Yes | Yes | 404 |
+| Add/remove own My Day | Yes | Yes | 404 |
+| Read/write notes | Yes | Yes | 404 |
+| Search within accessible lists | Yes | Yes | Scoped out |
+| Invite members | Yes | No | 404 |
+| Revoke/resend invites | Yes | No | 404 |
+| Remove members | Yes | No | 404 |
+| Leave list | No (must transfer/delete) | Yes | — |
+| Rename/reorder list | Yes | No | 404 |
+| Delete list | Yes | No | 404 |
+| Transfer ownership | Yes | No | 404 |
+| Export everything accessible | Yes | Yes | — |
 
 Export is a per-user, read-only action and follows decision 23: any member may export every list
 they can access, including other members' content, with the controls in FR-EX-02.
@@ -1554,7 +1553,7 @@ they can access, including other members' content, with the controls in FR-EX-02
 | My Day, Planned, Important, Tasks, Completed | Yes | Core |
 | Drag-reorder | Yes | Core |
 | Search | Yes | Core |
-| Shared lists with roles | Yes | Core |
+| Shared lists with full member edit access | Yes | Core |
 | Attachments | Yes | Decision 4 |
 | Recurring tasks | Yes | Decision 4 |
 | Reminders/push | No | Deferred to v1.1; timestamps imported |
@@ -1646,7 +1645,7 @@ they can access, including other members' content, with the controls in FR-EX-02
 | 2 | Work/school + personal accounts | FR-ID-01, FR-ID-02 |
 | 3 | One-time import + repeatable merge-new re-import; no write-back | FR-IM-04–06, §7.7 |
 | 4 | v1 includes attachments and recurrence; reminders deferred | §7.5, §7.6, §4.3 |
-| 5 | Email invite; owner/editor/viewer; no public links; no assignees | FR-SH-01–07, §4.3 |
+| 5 | Email invite; owner/member access; no public links; no assignees | FR-SH-01–07, §4.3 |
 | 6 | Polling + optimistic UI; version checks; no Durable Objects | §10.4, FR-LT-05, §11.4 |
 | 7 | Offline reads + queued writes for unshared lists only | FR-OF-03–06 |
 | 8 | MSAL.js SPA + Worker bearer JWT; no server session | FR-ID-01–08, §12.2 |

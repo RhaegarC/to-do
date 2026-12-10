@@ -15,7 +15,7 @@ confirmation, shared-list warning, progress, and download states are UI-bearing.
 
 Give users a real escape hatch: one explicit action produces JSON for every list they can access,
 including shared-list content, plus a manifest of short-lived attachment download links. The action
-is rate-limited, audited, and preceded by a notice naming the shared lists and roles included.
+is rate-limited, audited, and preceded by a notice naming the shared lists included.
 
 ## Scope
 
@@ -34,7 +34,7 @@ is rate-limited, audited, and preceded by a notice naming the shared lists and r
 - [ ] Export includes every accessible list, including shared tasks/steps/links/recurrence and
   attachment metadata.
 - [ ] Attachment links expire after 15 minutes and are bound to the requesting user.
-- [ ] The pre-export notice names the shared lists and roles included.
+- [ ] The pre-export notice names the shared lists included.
 - [ ] A second export within the hour returns 429 with `Retry-After`.
 - [ ] `export_events` records the user and counts; no token/task content is logged.
 - [ ] No ZIP or bulk archive is produced.

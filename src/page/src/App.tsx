@@ -46,6 +46,7 @@ import {
   deleteStep,
   deleteTask,
   fetchTasks,
+  fetchTaskSnapshot,
   reorderTask,
   updateStep,
   updateTask,
@@ -66,8 +67,17 @@ import {
 import { uuidv7 } from "../../shared/ids";
 import { fetchView, addToMyDay, removeFromMyDay, type SmartView, type ViewResponse } from "./api/views";
 import MembersDialog from "./MembersDialog";
+import AttachmentPane from "./AttachmentPane";
+import { fetchMyInvites, type PendingInvite } from "./api/invites";
+import InvitePage from "./InvitePage";
 import { searchTasks, type SearchResult, type SearchState } from "./api/search";
 import { sortKeyBetween } from "../../shared/lists";
+import {
+  parseRecurrenceRule,
+  recurrenceSummary,
+  type RecurrenceInput,
+} from "../../shared/recurrence";
+import { POLL_INTERVAL_MS, isIdle, nextPollDelay } from "../../shared/polling";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
 type MeResponse = {
@@ -307,6 +317,10 @@ export default function App() {
     offlineReady: [offlineReady, setOfflineReady],
     updateServiceWorker,
   } = useRegisterSW();
+  const inviteToken = (() => {
+    const match = window.location.pathname.match(/^\/invite\/([^/]+)$/);
+    return match ? decodeURIComponent(match[1]) : sessionStorage.getItem("todo-invite-token");
+  })();
 
   useEffect(() => {
     const handleOnline = () => {
@@ -364,7 +378,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!account || !apiBaseUrl || isRestoring) {
+    if (!account || !apiBaseUrl || isRestoring || inviteToken) {
       return;
     }
 
@@ -432,7 +446,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [account, isRestoring, offline, queryClient, reloadKey]);
+  }, [account, inviteToken, isRestoring, offline, queryClient, reloadKey]);
 
   const consent = account?.tenantId && error ? adminConsentUrl(account.tenantId) : null;
 
@@ -483,6 +497,10 @@ export default function App() {
     if (choice.outcome === "accepted") {
       setInstallPrompt(null);
     }
+  }
+
+  if (inviteToken) {
+    return <InvitePage token={inviteToken} account={account} />;
   }
 
   if (!isAuthConfigured) {
@@ -681,6 +699,8 @@ function Workspace({
   const [focusListNameId, setFocusListNameId] = useState<string | null>(null);
   const [tasks, setTasksState] = useState<ApiTask[]>([]);
   const [tasksHydrated, setTasksHydrated] = useState(false);
+  const taskEtagRef = useRef<string | null>(null);
+  const [taskPollTick, setTaskPollTick] = useState(0);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -696,6 +716,7 @@ function Workspace({
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
   const [myDayTaskIds, setMyDayTaskIds] = useState<Set<string>>(() => new Set());
+  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchState, setSearchState] = useState<SearchState>("all");
@@ -708,13 +729,8 @@ function Workspace({
   const selected = lists.find((list) => list.id === selectedId) ?? null;
   const defaultList = lists.find((list) => list.isDefault) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const canWrite = Boolean(
-    selected && !activeView && !offline && selected.role !== "viewer",
-  );
-  const selectedTaskCanWrite = selectedTask
-    ? !offline &&
-      (selectedTask.listRole ? selectedTask.listRole !== "viewer" : canWrite)
-    : false;
+  const canWrite = Boolean(selected && !activeView && !offline);
+  const selectedTaskCanWrite = Boolean(selectedTask && !offline);
 
   function setTasks(action: SetStateAction<ApiTask[]>) {
     setTasksState((current) => {
@@ -753,6 +769,28 @@ function Workspace({
             : "Create a task in a list to see it here.";
 
   useEffect(() => {
+    if (offline) {
+      return;
+    }
+
+    let active = true;
+
+    fetchMyInvites(token)
+      .then((next) => {
+        if (active) {
+          setPendingInvites(next);
+        }
+      })
+      .catch(() => {
+        // Pending invites are advisory; do not block the workspace.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [offline, token]);
+
+  useEffect(() => {
     if (activeView || searchOpen) {
       return;
     }
@@ -779,6 +817,7 @@ function Workspace({
 
     setTasksState([]);
     setTasksHydrated(false);
+    taskEtagRef.current = null;
     setSelectedTaskId(null);
     setTasksError(null);
 
@@ -795,11 +834,12 @@ function Workspace({
 
     setTasksLoading(true);
 
-    fetchTasks(token, selectedId, "all")
-      .then((next) => {
-        if (active) {
-          const sorted = sortTasks(next);
+    fetchTaskSnapshot(token, selectedId)
+      .then((snapshot) => {
+        if (active && !snapshot.notModified) {
+          const sorted = sortTasks(snapshot.tasks);
 
+          taskEtagRef.current = snapshot.etag;
           setTasksState(sorted);
           setTasksHydrated(true);
           queryClient.setQueryData(cacheKey, sorted);
@@ -838,6 +878,126 @@ function Workspace({
       active = false;
     };
   }, [accountKey, activeView, offline, queryClient, searchOpen, selectedId, token]);
+
+  useEffect(() => {
+    if (activeView || searchOpen || !selectedId || offline) {
+      return;
+    }
+
+    let disposed = false;
+    let timer: number | undefined;
+    let polling = false;
+    let failures = 0;
+    let lastInteraction = Date.now();
+    const cacheKey = cacheKeys(accountKey).tasks(selectedId);
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const schedule = (delay: number) => {
+      clearTimer();
+
+      if (
+        disposed ||
+        document.visibilityState !== "visible" ||
+        isIdle(lastInteraction, Date.now())
+      ) {
+        return;
+      }
+
+      timer = window.setTimeout(() => {
+        void poll();
+      }, delay);
+    };
+
+    const poll = async () => {
+      if (disposed || polling || document.visibilityState !== "visible") {
+        return;
+      }
+
+      if (isIdle(lastInteraction, Date.now())) {
+        return;
+      }
+
+      polling = true;
+
+      try {
+        const snapshot = await fetchTaskSnapshot(
+          token,
+          selectedId,
+          taskEtagRef.current,
+        );
+
+        if (!disposed) {
+          if (!snapshot.notModified) {
+            const sorted = sortTasks(snapshot.tasks);
+
+            setTasksState(sorted);
+            setTasksHydrated(true);
+            queryClient.setQueryData(cacheKey, sorted);
+            onSynced();
+            setTasksError(null);
+          }
+
+          if (snapshot.etag) {
+            taskEtagRef.current = snapshot.etag;
+          }
+
+          failures = 0;
+        }
+      } catch (error) {
+        if (!disposed) {
+          failures += 1;
+          setTasksError(formatApiError(error));
+        }
+      } finally {
+        polling = false;
+
+        if (!disposed) {
+          schedule(nextPollDelay(failures));
+        }
+      }
+    };
+
+    const kick = () => {
+      lastInteraction = Date.now();
+      void poll();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        kick();
+      } else {
+        clearTimer();
+      }
+    };
+    const onInteraction = () => {
+      lastInteraction = Date.now();
+
+      if (timer === undefined) {
+        schedule(nextPollDelay(failures));
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", kick);
+    window.addEventListener("pointerdown", onInteraction);
+    window.addEventListener("keydown", onInteraction);
+    schedule(taskPollTick > 0 ? 0 : POLL_INTERVAL_MS);
+
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", kick);
+      window.removeEventListener("pointerdown", onInteraction);
+      window.removeEventListener("keydown", onInteraction);
+    };
+  }, [accountKey, activeView, offline, queryClient, searchOpen, selectedId, taskPollTick, token]);
 
   function applyViewResponse(
     response: Awaited<ReturnType<typeof fetchView>>,
@@ -1211,6 +1371,7 @@ function Workspace({
     setTasks((current) =>
       sortTasks(current.map((task) => (task.id === updated.id ? updated : task))),
     );
+    setTaskPollTick((value) => value + 1);
   }
 
   function applyStep(taskId: string, updated: ApiStep) {
@@ -1226,6 +1387,7 @@ function Workspace({
           : task,
       ),
     );
+    setTaskPollTick((value) => value + 1);
   }
 
   async function refreshTasks() {
@@ -1330,6 +1492,8 @@ function Workspace({
         return next;
       });
 
+      setTaskPollTick((value) => value + 1);
+
       if (activeView === "my-day") {
         await refreshActiveView();
       }
@@ -1355,6 +1519,7 @@ function Workspace({
       setTasks((current) => sortTasks([...current, created]));
       setNewTask("");
       setSelectedTaskId(created.id);
+      setTaskPollTick((value) => value + 1);
     } catch (error) {
       handleTaskError(error);
     } finally {
@@ -1370,6 +1535,7 @@ function Workspace({
       await deleteTask(token, task.id);
       setTasks((current) => current.filter((item) => item.id !== task.id));
       setTaskToDelete(null);
+      setTaskPollTick((value) => value + 1);
       if (selectedTaskId === task.id) {
         setSelectedTaskId(null);
       }
@@ -1438,6 +1604,7 @@ function Workspace({
             : item,
         ),
       );
+      setTaskPollTick((value) => value + 1);
       return created;
     } catch (error) {
       handleTaskError(error);
@@ -1473,6 +1640,7 @@ function Workspace({
             : item,
         ),
       );
+      setTaskPollTick((value) => value + 1);
     } catch (error) {
       handleTaskError(error);
     }
@@ -1604,6 +1772,20 @@ function Workspace({
             </button>
           ))}
         </nav>
+
+        {pendingInvites.length > 0 && (
+          <div className="mt-3 rounded-sm border border-[#c7dcfa] bg-[#e5efff] px-2.5 py-2 text-[#1d4f9f] dark:border-[#35598d] dark:bg-[#263b5e] dark:text-[#a9c9f7]">
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em]">
+              Pending invitations
+            </p>
+            {pendingInvites.slice(0, 3).map((invite) => (
+              <p key={invite.id} className="mt-1 truncate text-[11px]">
+                {invite.listName} · {invite.inviterName}
+              </p>
+            ))}
+            <p className="mt-1 text-[10px] opacity-80">Open your invite email to join.</p>
+          </div>
+        )}
 
         <div className="mt-4 flex items-center justify-between px-2.5">
           <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#999c96]">
@@ -1814,7 +1996,7 @@ function Workspace({
                         ? "Default list"
                         : selected.role === "owner"
                           ? "Personal list"
-                          : `${selected.role === "editor" ? "Editor" : "Viewer"} access`
+                          : "Shared list"
                       : lists.length
                         ? "Choose a list to get started"
                         : "Create a list to get started"}
@@ -1830,6 +2012,11 @@ function Workspace({
                   </button>
                 )}
               </div>
+              {selected && !activeView && !searchOpen && (
+                <p className="mt-1 text-[10px] text-white/60">
+                  Last synced {formatLastSynced(lastSyncedAt)}
+                </p>
+              )}
             </>
           )}
         </header>
@@ -1893,6 +2080,13 @@ function Workspace({
           {offline && selected && selected.role !== "owner" && (
             <div className="mb-4 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2.5 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
               This shared list is read-only while you are offline.
+            </div>
+          )}
+
+          {!searchOpen && selected && selected.role !== "owner" && (
+            <div className="mb-4 flex items-center gap-2 rounded-sm border border-[#c7dcfa] bg-[#e5efff]/95 px-3 py-2 text-xs text-[#1d4f9f] shadow-sm dark:border-[#35598d] dark:bg-[#263b5e]/95 dark:text-[#a9c9f7]">
+              <Users className="size-4 flex-none" aria-hidden="true" />
+              Shared list · you can edit all items
             </div>
           )}
 
@@ -1994,7 +2188,7 @@ function Workspace({
                       key={task.id}
                       task={task}
                       selected={selectedTaskId === task.id}
-                      canWrite={task.listRole ? task.listRole !== "viewer" : false}
+                      canWrite={!offline && Boolean(task.listRole)}
                       sortable={false}
                       dragging={false}
                       dragOver={false}
@@ -2181,6 +2375,8 @@ function Workspace({
         <TaskDetail
           task={selectedTask}
           listName={selectedTask.listName ?? selected?.name ?? activeViewLabel ?? "Tasks"}
+          token={token}
+          offline={offline}
           canWrite={selectedTaskCanWrite}
           myDay={myDayTaskIds.has(selectedTask.id)}
           myDayDisabled={offline}
@@ -2520,9 +2716,49 @@ function SearchResultRow({ result }: { result: SearchResult }) {
   );
 }
 
+type RepeatFrequency = "none" | "daily" | "weekly" | "monthly" | "yearly";
+
+type RepeatDraft = {
+  frequency: RepeatFrequency;
+  interval: number;
+  weekdays: number[];
+  monthDay: number;
+  month: number;
+  endType: "never" | "onDate" | "after";
+  endDate: string;
+  endCount: number;
+};
+
+function repeatDraft(task: ApiTask): RepeatDraft {
+  const parsed = task.recurrenceRule ? parseRecurrenceRule(task.recurrenceRule) : null;
+  const due = task.dueAt ? new Date(task.dueAt) : null;
+
+  return {
+    frequency: parsed?.frequency ?? "none",
+    interval: parsed?.interval ?? 1,
+    weekdays:
+      parsed?.weekdays.length
+        ? parsed.weekdays
+        : due
+          ? [due.getUTCDay()]
+          : [1],
+    monthDay: parsed?.monthDay ?? (due ? due.getUTCDate() : 1),
+    month: parsed?.month ?? (due ? due.getUTCMonth() + 1 : 1),
+    endType: parsed?.count ? "after" : parsed?.until ? "onDate" : "never",
+    endDate: parsed?.until
+      ? `${parsed.until.slice(0, 4)}-${parsed.until.slice(4, 6)}-${parsed.until.slice(6, 8)}`
+      : due
+        ? due.toISOString().slice(0, 10)
+        : "",
+    endCount: parsed?.count ?? 10,
+  };
+}
+
 type TaskDetailProps = {
   task: ApiTask;
   listName: string;
+  token: string;
+  offline: boolean;
   canWrite: boolean;
   myDay: boolean;
   myDayDisabled: boolean;
@@ -2544,6 +2780,8 @@ type TaskDetailProps = {
 function TaskDetail({
   task,
   listName,
+  token,
+  offline,
   canWrite,
   myDay,
   myDayDisabled,
@@ -2564,6 +2802,8 @@ function TaskDetail({
   const [dueMenuOpen, setDueMenuOpen] = useState(false);
   const [pickingDate, setPickingDate] = useState(false);
   const [newStep, setNewStep] = useState("");
+  const [repeat, setRepeat] = useState<RepeatDraft>(() => repeatDraft(task));
+  const [repeatError, setRepeatError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const dateInputRef = useRef<HTMLInputElement>(null);
   const completed = Boolean(task.completedAt);
@@ -2580,6 +2820,11 @@ function TaskDetail({
   useEffect(() => {
     setDueDate(task.dueAt?.slice(0, 10) ?? "");
   }, [task.id, task.dueAt]);
+
+  useEffect(() => {
+    setRepeat(repeatDraft(task));
+    setRepeatError(null);
+  }, [task.id, task.recurrenceRule, task.dueAt]);
 
   useEffect(() => {
     if (!pickingDate) {
@@ -2666,6 +2911,57 @@ function TaskDetail({
     { label: "Tomorrow", value: localDateValue(1) },
     { label: "Next Week", value: localDateValue(7) },
   ];
+
+  async function saveRepeat() {
+    if (!canWrite) {
+      return;
+    }
+
+    if (repeat.frequency === "none") {
+      setBusy(true);
+      setRepeatError(null);
+      try {
+        await onPatch({ recurrence: null });
+      } catch {
+        setRepeatError("The repeat could not be removed.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!task.dueAt) {
+      setRepeatError("Add a due date before making this task repeat.");
+      return;
+    }
+
+    const input: RecurrenceInput = {
+      frequency: repeat.frequency,
+      interval: repeat.interval,
+      weekdays: repeat.frequency === "weekly" ? repeat.weekdays : undefined,
+      monthDay:
+        repeat.frequency === "monthly" || repeat.frequency === "yearly"
+          ? repeat.monthDay
+          : undefined,
+      month: repeat.frequency === "yearly" ? repeat.month : undefined,
+      end:
+        repeat.endType === "after"
+          ? { type: "after", count: repeat.endCount }
+          : repeat.endType === "onDate"
+            ? { type: "onDate", date: repeat.endDate }
+            : { type: "never" },
+    };
+
+    setBusy(true);
+    setRepeatError(null);
+    try {
+      await onPatch({ recurrence: input });
+    } catch {
+      setRepeatError("The repeat could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submitStep(event: FormEvent) {
     event.preventDefault();
@@ -2835,6 +3131,228 @@ function TaskDetail({
           {myDay && <Check className="size-4 flex-none" aria-hidden="true" />}
         </button>
 
+        <section className="mt-3 rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold">Repeat</h3>
+            {task.recurrenceRule && (
+              <span className="truncate text-[10px] text-[#2564cf] dark:text-[#69a7ff]">
+                {recurrenceSummary(task.recurrenceRule)}
+              </span>
+            )}
+          </div>
+
+          {canWrite ? (
+            <>
+              <select
+                className="mt-2 h-9 w-full rounded-sm border border-[#d2d0ce] bg-transparent px-2 text-sm dark:border-[#484644] dark:bg-[#292929]"
+                value={repeat.frequency}
+                onChange={(event) =>
+                  setRepeat((current) => ({
+                    ...current,
+                    frequency: event.target.value as RepeatFrequency,
+                  }))
+                }
+                aria-label="Repeat frequency"
+              >
+                <option value="none">Does not repeat</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+              </select>
+
+              {repeat.frequency !== "none" && (
+                <>
+                  <label className="mt-2 flex items-center gap-2 text-xs text-[#605e5c] dark:text-[#d2d0ce]">
+                    Every
+                    <input
+                      className="h-8 w-16 rounded-sm border border-[#d2d0ce] bg-transparent px-2 dark:border-[#484644]"
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={repeat.interval}
+                      onChange={(event) =>
+                        setRepeat((current) => ({
+                          ...current,
+                          interval: Math.max(1, Number(event.target.value) || 1),
+                        }))
+                      }
+                      aria-label="Repeat interval"
+                    />
+                    {repeat.frequency === "daily"
+                      ? "day(s)"
+                      : repeat.frequency === "weekly"
+                        ? "week(s)"
+                        : repeat.frequency === "monthly"
+                          ? "month(s)"
+                          : "year(s)"}
+                  </label>
+
+                  {repeat.frequency === "weekly" && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+                        (label, day) => {
+                          const selected = repeat.weekdays.includes(day);
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              className={`min-h-7 rounded-sm border px-2 text-[10px] ${
+                                selected
+                                  ? "border-[#2564cf] bg-[#e5efff] text-[#2564cf]"
+                                  : "border-[#d2d0ce] text-[#605e5c] dark:border-[#484644] dark:text-[#d2d0ce]"
+                              }`}
+                              onClick={() =>
+                                setRepeat((current) => ({
+                                  ...current,
+                                  weekdays: selected
+                                    ? current.weekdays.filter((value) => value !== day)
+                                    : [...current.weekdays, day].sort(),
+                                }))
+                              }
+                              aria-pressed={selected}
+                            >
+                              {label}
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
+                  )}
+
+                  {repeat.frequency === "monthly" && (
+                    <label className="mt-2 flex items-center gap-2 text-xs text-[#605e5c] dark:text-[#d2d0ce]">
+                      Day
+                      <input
+                        className="h-8 w-16 rounded-sm border border-[#d2d0ce] bg-transparent px-2 dark:border-[#484644]"
+                        type="number"
+                        min={1}
+                        max={31}
+                        value={repeat.monthDay}
+                        onChange={(event) =>
+                          setRepeat((current) => ({
+                            ...current,
+                            monthDay: Math.min(31, Math.max(1, Number(event.target.value) || 1)),
+                          }))
+                        }
+                        aria-label="Repeat day of month"
+                      />
+                    </label>
+                  )}
+
+                  {repeat.frequency === "yearly" && (
+                    <div className="mt-2 flex items-center gap-2 text-xs text-[#605e5c] dark:text-[#d2d0ce]">
+                      <select
+                        className="h-8 rounded-sm border border-[#d2d0ce] bg-transparent px-2 dark:border-[#484644] dark:bg-[#292929]"
+                        value={repeat.month}
+                        onChange={(event) =>
+                          setRepeat((current) => ({
+                            ...current,
+                            month: Number(event.target.value),
+                          }))
+                        }
+                        aria-label="Repeat month"
+                      >
+                        {Array.from({ length: 12 }, (_, index) => (
+                          <option key={index + 1} value={index + 1}>
+                            {new Date(Date.UTC(2026, index, 1)).toLocaleDateString(undefined, {
+                              month: "short",
+                            })}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className="h-8 w-16 rounded-sm border border-[#d2d0ce] bg-transparent px-2 dark:border-[#484644]"
+                        type="number"
+                        min={1}
+                        max={31}
+                        value={repeat.monthDay}
+                        onChange={(event) =>
+                          setRepeat((current) => ({
+                            ...current,
+                            monthDay: Math.min(31, Math.max(1, Number(event.target.value) || 1)),
+                          }))
+                        }
+                        aria-label="Repeat day of month"
+                      />
+                    </div>
+                  )}
+
+                  <select
+                    className="mt-2 h-8 w-full rounded-sm border border-[#d2d0ce] bg-transparent px-2 text-xs dark:border-[#484644] dark:bg-[#292929]"
+                    value={repeat.endType}
+                    onChange={(event) =>
+                      setRepeat((current) => ({
+                        ...current,
+                        endType: event.target.value as RepeatDraft["endType"],
+                      }))
+                    }
+                    aria-label="Repeat end condition"
+                  >
+                    <option value="never">Never ends</option>
+                    <option value="onDate">Ends on date</option>
+                    <option value="after">Ends after count</option>
+                  </select>
+
+                  {repeat.endType === "onDate" && (
+                    <input
+                      className="mt-2 h-8 w-full rounded-sm border border-[#d2d0ce] bg-transparent px-2 text-xs dark:border-[#484644]"
+                      type="date"
+                      value={repeat.endDate}
+                      onChange={(event) =>
+                        setRepeat((current) => ({
+                          ...current,
+                          endDate: event.target.value,
+                        }))
+                      }
+                      aria-label="Repeat end date"
+                    />
+                  )}
+
+                  {repeat.endType === "after" && (
+                    <input
+                      className="mt-2 h-8 w-full rounded-sm border border-[#d2d0ce] bg-transparent px-2 text-xs dark:border-[#484644]"
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={repeat.endCount}
+                      onChange={(event) =>
+                        setRepeat((current) => ({
+                          ...current,
+                          endCount: Math.max(1, Number(event.target.value) || 1),
+                        }))
+                      }
+                      aria-label="Repeat occurrence count"
+                    />
+                  )}
+
+                  {!task.dueAt && (
+                    <p className="mt-2 text-[10px] text-[#a65349]">
+                      Add a due date before making this task repeat.
+                    </p>
+                  )}
+                </>
+              )}
+
+              <button
+                type="button"
+                className="mt-3 min-h-8 rounded-sm bg-[#2564cf] px-3 text-xs font-semibold text-white disabled:opacity-60"
+                onClick={() => {
+                  void saveRepeat();
+                }}
+                disabled={busy}
+              >
+                Save repeat
+              </button>
+              {repeatError && <p className="mt-1 text-[10px] text-[#a65349]">{repeatError}</p>}
+            </>
+          ) : (
+            <p className="mt-2 text-xs text-[#797775] dark:text-[#c8c6c4]">
+              {task.recurrenceRule ? recurrenceSummary(task.recurrenceRule) : "Does not repeat"}
+            </p>
+          )}
+        </section>
+
         <label className="mt-3 block rounded-sm border border-[#e7e9e4] bg-white p-4 shadow-sm dark:border-[#3b3a39] dark:bg-[#292929]">
           <span className="mb-2 block text-xs font-semibold text-[#797775] dark:text-[#c8c6c4]">
             Notes
@@ -2852,6 +3370,13 @@ function TaskDetail({
             aria-label="Task notes"
           />
         </label>
+
+        <AttachmentPane
+          taskId={task.id}
+          token={token}
+          canWrite={canWrite}
+          offline={offline}
+        />
 
         {canWrite && (
           <button
@@ -3061,6 +3586,8 @@ function DeleteTaskDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const series = Boolean(task.seriesId || task.recurrenceRule);
+
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4">
       <div
@@ -3070,10 +3597,12 @@ function DeleteTaskDialog({
         aria-labelledby="delete-task-title"
       >
         <h2 id="delete-task-title" className="text-lg font-semibold">
-          Delete “{task.title}”?
+          Delete {series ? "recurring series" : "task"} “{task.title}”?
         </h2>
         <p className="mt-2 text-sm text-[#797775] dark:text-[#c8c6c4]">
-          This permanently deletes the task and its steps.
+          {series
+            ? "This permanently deletes every occurrence in the series and its steps."
+            : "This permanently deletes the task and its steps."}
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <button
@@ -3089,7 +3618,7 @@ function DeleteTaskDialog({
             disabled={busy}
           >
             {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
-            Delete task
+            {series ? "Delete series" : "Delete task"}
           </button>
         </div>
       </div>
@@ -3197,14 +3726,11 @@ function ListNavItem({
         )}
         {list.role !== "owner" && (
           <span
-            className="flex flex-none items-center gap-1 text-[#797775] dark:text-[#a19f9d]"
-            title={`Shared list · ${list.role}`}
-            aria-label={`Shared list, ${list.role}`}
+            className="flex flex-none items-center text-[#797775] dark:text-[#a19f9d]"
+            title="Shared list"
+            aria-label="Shared list"
           >
             <Users className="size-4" aria-hidden="true" />
-            <span className="rounded bg-[#e4e8e3] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#6e7c72] dark:bg-[#3b3a39] dark:text-[#d2d0ce]">
-              {list.role}
-            </span>
           </span>
         )}
       </button>

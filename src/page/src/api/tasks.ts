@@ -1,4 +1,6 @@
-import { apiRequest } from "./client";
+import type { RecurrenceInput } from "../../../shared/recurrence";
+import { apiBaseUrl } from "../auth/msal";
+import { ApiError, apiRequest } from "./client";
 
 export type TaskImportance = "low" | "normal" | "high";
 export type TaskView = "open" | "completed" | "all";
@@ -17,7 +19,7 @@ export type ApiStep = {
 export type ApiTask = {
   id: string;
   listName?: string;
-  listRole?: "owner" | "editor" | "viewer";
+  listRole?: "owner" | "editor";
   listId: string;
   title: string;
   notes: string;
@@ -49,6 +51,7 @@ export type TaskCreate = {
   reminderAt?: string | null;
   importance?: TaskImportance;
   sortKey?: string;
+  recurrence?: RecurrenceInput;
 };
 
 export type TaskUpdate = {
@@ -60,6 +63,7 @@ export type TaskUpdate = {
   startAt?: string | null;
   reminderAt?: string | null;
   importance?: TaskImportance;
+  recurrence?: RecurrenceInput | null;
 };
 
 export type StepUpdate = {
@@ -68,6 +72,59 @@ export type StepUpdate = {
   isCompleted?: boolean;
   sortKey?: string;
 };
+
+export type TaskSnapshot =
+  | { notModified: true; etag: string | null }
+  | { notModified: false; tasks: ApiTask[]; etag: string | null };
+
+export async function fetchTaskSnapshot(
+  token: string,
+  listId: string,
+  etag?: string | null,
+): Promise<TaskSnapshot> {
+  if (!apiBaseUrl) {
+    throw new ApiError(0, "not_configured", "The API is not configured.");
+  }
+
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  if (etag) {
+    headers.set("If-None-Match", etag);
+  }
+
+  const response = await fetch(
+    `${apiBaseUrl}/api/v1/lists/${encodeURIComponent(listId)}/tasks?view=all`,
+    { headers },
+  );
+
+  if (response.status === 304) {
+    return { notModified: true, etag: response.headers.get("ETag") ?? etag ?? null };
+  }
+
+  if (!response.ok) {
+    let code = "request_failed";
+    let message = "The request could not be completed.";
+
+    try {
+      const body = (await response.json()) as {
+        error?: { code?: string; message?: string };
+      };
+      code = body.error?.code ?? code;
+      message = body.error?.message ?? message;
+    } catch {
+      // Keep the generic message.
+    }
+
+    throw new ApiError(response.status, code, message);
+  }
+
+  const body = (await response.json()) as { tasks: ApiTask[] };
+
+  return {
+    notModified: false,
+    tasks: body.tasks,
+    etag: response.headers.get("ETag"),
+  };
+}
 
 export async function fetchTasks(
   token: string,

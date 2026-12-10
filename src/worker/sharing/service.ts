@@ -1,6 +1,7 @@
 import {
   canLeaveList,
   canManageMembers,
+  isListRole,
   type ListRole,
 } from "../../shared/roles";
 import { getListForUser } from "../lists/service";
@@ -17,10 +18,6 @@ export type MembersResult =
   | { ok: true; members: MemberRecord[] }
   | { ok: false; reason: "not_found" };
 
-export type MemberMutationResult =
-  | { ok: true; member: MemberRecord }
-  | { ok: false; reason: "not_found" | "forbidden" | "invalid" };
-
 export type MemberDeleteResult =
   | { ok: true }
   | { ok: false; reason: "not_found" | "forbidden" | "invalid" };
@@ -34,7 +31,7 @@ type MemberRow = {
 };
 
 function role(value: string): ListRole {
-  if (value === "owner" || value === "editor" || value === "viewer") {
+  if (isListRole(value)) {
     return value;
   }
 
@@ -94,47 +91,6 @@ export async function listMembers(
   }
 
   return { ok: true, members: await allMembers(db, listId) };
-}
-
-export async function changeMemberRole(
-  db: D1Database,
-  actorId: string,
-  listId: string,
-  targetId: string,
-  nextRole: "editor" | "viewer",
-): Promise<MemberMutationResult> {
-  const access = await getListForUser(db, listId, actorId);
-
-  if (!access.ok) {
-    return { ok: false, reason: "not_found" };
-  }
-
-  if (!canManageMembers(access.list.role)) {
-    return { ok: false, reason: "forbidden" };
-  }
-
-  const target = await memberRow(db, listId, targetId);
-
-  if (!target) {
-    return { ok: false, reason: "not_found" };
-  }
-
-  if (target.role === "owner" || target.user_id === actorId) {
-    return { ok: false, reason: "invalid" };
-  }
-
-  await db
-    .prepare("UPDATE list_members SET role = ? WHERE list_id = ? AND user_id = ?")
-    .bind(nextRole, listId, targetId)
-    .run();
-
-  const updated = await memberRow(db, listId, targetId);
-
-  if (!updated) {
-    return { ok: false, reason: "not_found" };
-  }
-
-  return { ok: true, member: toMember(updated) };
 }
 
 export async function removeMember(

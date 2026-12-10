@@ -13,6 +13,7 @@ import {
   taskUpdateSchema,
 } from "../../shared/schemas";
 import { getCurrentUser } from "../auth/current-user";
+import { etagMatches } from "../../shared/polling";
 import { errorResponse, type AppContext, type AppEnv } from "../http/errors";
 import { parseJsonBody, parseParams, parseQuery } from "../http/validation";
 import { addToMyDay, removeFromMyDay } from "../views/service";
@@ -25,6 +26,7 @@ import {
   getTaskForUser,
   listTasks,
   moveTask,
+  taskSnapshotEtag,
   reorderTask,
   updateStep,
   updateTask,
@@ -59,6 +61,8 @@ function taskResultError(c: AppContext, result: Extract<TaskWriteResult, { ok: f
       );
     case "same_list":
       return errorResponse(c, 422, "validation_failed", "Task is already in that list");
+    case "invalid":
+      return errorResponse(c, 422, "validation_failed", "A recurring task requires a due date");
   }
 }
 
@@ -104,7 +108,13 @@ listTaskRoutes.get("/:id/tasks", async (c) => {
     return errorResponse(c, 404, "not_found", "List not found");
   }
 
-  return c.json({ tasks: result.tasks });
+  const etag = await taskSnapshotEtag(c.env.DB, params.data.id, user.id);
+
+  if (etag && etagMatches(c.req.header("if-none-match") ?? null, etag)) {
+    return c.body(null, 304, { ETag: etag });
+  }
+
+  return c.json({ tasks: result.tasks }, 200, etag ? { ETag: etag } : undefined);
 });
 
 listTaskRoutes.post("/:id/tasks", async (c) => {
@@ -198,7 +208,7 @@ taskRoutes.delete("/:id", async (c) => {
     return params.response;
   }
 
-  const result = await deleteTask(c.env.DB, user.id, params.data.id);
+  const result = await deleteTask(c.env.DB, user.id, params.data.id, c.env.BUCKET);
 
   if (!result.ok) {
     return result.reason === "not_found"

@@ -20,7 +20,7 @@ type ListBody = {
     name: string;
     sortKey: string;
     isDefault: boolean;
-    role: "owner" | "editor" | "viewer";
+    role: "owner" | "editor";
     version: number;
     createdAt: string;
     updatedAt: string;
@@ -252,7 +252,7 @@ describe("lists API", () => {
     await env.DB.prepare(
       "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, ?)",
     )
-      .bind(created.body.list.id, member.id, "viewer")
+      .bind(created.body.list.id, member.id, "editor")
       .run();
 
     const memberRead = await request(memberClaims, `/api/v1/lists/${created.body.list.id}`);

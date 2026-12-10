@@ -203,22 +203,22 @@ describe("search against real local D1", () => {
 
   it("includes shared lists for members and excludes non-members", async () => {
     const owner = await user();
-    const viewer = await user({ email: "viewer@example.com" });
+    const member = await user({ email: "member@example.com" });
     const outsider = await user({ email: "outsider@example.com" });
     const list = await listFor(owner.id, "Shared search");
     const task = await taskFor(owner.id, list.id, "Shared roadmap");
     await env.DB.prepare(
-      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'viewer')",
+      "INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'editor')",
     )
-      .bind(list.id, viewer.id)
+      .bind(list.id, member.id)
       .run();
 
-    const viewerResult = await searchTasks(env.DB, viewer.id, {
+    const memberResult = await searchTasks(env.DB, member.id, {
       q: "roadmap",
       state: "all",
       limit: 50,
     });
-    expect(viewerResult.ok && viewerResult.results.map((item) => item.id)).toEqual([task.id]);
+    expect(memberResult.ok && memberResult.results.map((item) => item.id)).toEqual([task.id]);
 
     const outsiderResult = await searchTasks(env.DB, outsider.id, {
       q: "roadmap",

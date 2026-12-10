@@ -314,6 +314,7 @@ export async function deleteList(
   db: D1Database,
   userId: string,
   listId: string,
+  bucket?: R2Bucket,
 ): Promise<DeleteListResult> {
   const access = await getListForUser(db, listId, userId);
 
@@ -346,9 +347,27 @@ export async function deleteList(
     );
   }
 
+  const r2Keys = bucket
+    ? (
+        await db
+          .prepare(
+            `SELECT a.r2_key
+             FROM attachments a
+             JOIN tasks t ON t.id = a.task_id
+             WHERE t.list_id = ?`,
+          )
+          .bind(listId)
+          .all<{ r2_key: string }>()
+      ).results.map((row) => row.r2_key)
+    : [];
+
   statements.push(db.prepare("DELETE FROM lists WHERE id = ?").bind(listId));
 
   await db.batch(statements);
+
+  if (bucket && r2Keys.length) {
+    await bucket.delete(r2Keys).catch(() => undefined);
+  }
 
   // Attachments under this list would be removed from R2 here once feature 16
   // introduces them; there are no attachment rows or R2 objects before then.

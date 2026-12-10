@@ -1,6 +1,6 @@
 # Feature 13 — Shared-list polling
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 13
 
@@ -8,14 +8,14 @@
 
 **PRD:** §10.4, decision 6, FR-SH-01, FR-SH-06
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The
 shared-list banner, freshness indicator, and stale/error states are UI-bearing.
 
 ## Summary
 
 Keep an open shared list reasonably fresh without WebSockets or Durable Objects: return an ETag for
 a list snapshot, poll only while the tab is visible, refetch on focus and local mutation, and treat
-304 as unchanged. Add the role-aware banner so members know why they can or cannot edit.
+304 as unchanged. Add the shared-list banner so members know they can edit the list.
 
 ## Scope
 
@@ -27,7 +27,7 @@ a list snapshot, poll only while the tab is visible, refetch on focus and local 
   5 minutes of no interaction; exponential backoff on errors; refetch on window focus and after a
   successful local mutation.
 - Reconcile optimistic local updates with the server response or 409.
-- Add the shared-list banner: role, editing availability, and read-only explanation for viewers.
+- Add the shared-list banner: membership context and editing availability.
 - Do not add WebSockets, Durable Objects, presence, or a deletion feed.
 
 ## Acceptance criteria
@@ -37,7 +37,7 @@ a list snapshot, poll only while the tab is visible, refetch on focus and local 
   is visible, without a manual refresh.
 - [ ] A hidden tab does not poll; returning to it refetches.
 - [ ] Step/attachment/recurrence-successor/My Day changes affect the ETag.
-- [ ] A viewer sees the read-only banner and cannot write; an editor/owner sees the correct role.
+- [ ] A shared-list member sees the membership banner and can edit every item; the owner keeps list administration.
 - [ ] Polling backs off on errors and stops when idle.
 - [ ] Frontend behavior matches the in-scope `/Figma` design and is verified manually with two accounts.
 
@@ -45,7 +45,7 @@ a list snapshot, poll only while the tab is visible, refetch on focus and local 
 
 - **Unit tier:** ETag composition and change detection; polling schedule/backoff policy.
 - **Host tier:** ETag/304 for unchanged and changed snapshots; ETag changes after a task, step,
-  attachment, and My Day mutation; role-aware snapshot.
+  attachment, and My Day mutation; membership-scoped snapshot.
 - **Frontend:** manual two-browser verification against `/Figma`.
 
 ## Non-goals

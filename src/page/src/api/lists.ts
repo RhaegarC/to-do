@@ -2,7 +2,7 @@ import { apiRequest } from "./client";
 
 export { ApiError } from "./client";
 
-export type ListRole = "owner" | "editor" | "viewer";
+export type ListRole = "owner" | "editor";
 
 export type ApiList = {
   id: string;

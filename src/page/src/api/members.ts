@@ -1,6 +1,6 @@
 import { apiRequest } from "./client";
 
-export type MemberRole = "owner" | "editor" | "viewer";
+export type MemberRole = "owner" | "editor";
 
 export type ListMember = {
   userId: string;
@@ -17,21 +17,6 @@ export async function fetchMembers(token: string, listId: string): Promise<ListM
   );
 
   return body.members;
-}
-
-export async function changeMemberRole(
-  token: string,
-  listId: string,
-  userId: string,
-  role: "editor" | "viewer",
-): Promise<ListMember> {
-  const body = await apiRequest<{ member: ListMember }>(
-    `/api/v1/lists/${encodeURIComponent(listId)}/members/${encodeURIComponent(userId)}`,
-    token,
-    { method: "PATCH", body: JSON.stringify({ role }) },
-  );
-
-  return body.member;
 }
 
 export async function removeMember(

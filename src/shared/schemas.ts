@@ -50,6 +50,47 @@ export const timeZoneSchema = z
   .max(100)
   .refine(isValidTimeZone, { message: "Invalid IANA time zone" });
 
+export const recurrenceEndSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("never") }),
+  z.object({ type: z.literal("onDate"), date: z.iso.date() }),
+  z.object({ type: z.literal("after"), count: z.number().int().min(1).max(999) }),
+]);
+
+export const recurrenceSchema = z
+  .object({
+    frequency: z.enum(["daily", "weekly", "monthly", "yearly"]),
+    interval: z.number().int().min(1).max(365).default(1),
+    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
+    monthDay: z.number().int().min(1).max(31).optional(),
+    month: z.number().int().min(1).max(12).optional(),
+    end: recurrenceEndSchema.default({ type: "never" }),
+  })
+  .superRefine((value, context) => {
+    if (value.frequency === "weekly" && !value.weekdays?.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["weekdays"],
+        message: "Weekly recurrence requires at least one weekday",
+      });
+    }
+
+    if (value.frequency === "monthly" && !value.monthDay) {
+      context.addIssue({
+        code: "custom",
+        path: ["monthDay"],
+        message: "Monthly recurrence requires a day of month",
+      });
+    }
+
+    if (value.frequency === "yearly" && (!value.month || !value.monthDay)) {
+      context.addIssue({
+        code: "custom",
+        path: ["month"],
+        message: "Yearly recurrence requires a month and day",
+      });
+    }
+  });
+
 export const taskCreateSchema = z
   .object({
     id: taskIdSchema.optional(),
@@ -61,6 +102,7 @@ export const taskCreateSchema = z
     reminderAt: isoDateTimeSchema.nullable().optional(),
     importance: importanceSchema.optional(),
     sortKey: sortKeySchema.optional(),
+    recurrence: recurrenceSchema.optional(),
   })
   .strict();
 
@@ -74,6 +116,7 @@ export const taskUpdateSchema = z
     startAt: isoDateTimeSchema.nullable().optional(),
     reminderAt: isoDateTimeSchema.nullable().optional(),
     importance: importanceSchema.optional(),
+    recurrence: recurrenceSchema.nullable().optional(),
   })
   .strict()
   .refine(
@@ -84,7 +127,8 @@ export const taskUpdateSchema = z
       value.dueTimeZone !== undefined ||
       value.startAt !== undefined ||
       value.reminderAt !== undefined ||
-      value.importance !== undefined,
+      value.importance !== undefined ||
+      value.recurrence !== undefined,
     { message: "At least one task field is required" },
   );
 
@@ -146,13 +190,17 @@ export const searchQuerySchema = z.object({
   state: z.enum(["open", "completed", "all"]).default("all"),
 });
 
-export const memberRoleSchema = z.enum(["editor", "viewer"]);
 export const memberParamsSchema = z.object({
   id: listIdSchema,
   userId: taskIdSchema,
 });
-export const memberRoleUpdateSchema = z.object({ role: memberRoleSchema }).strict();
 export const transferOwnershipSchema = z.object({ userId: taskIdSchema }).strict();
+
+export const inviteEmailSchema = z.string().trim().min(3).max(320).email();
+export const inviteCreateSchema = z.object({ email: inviteEmailSchema }).strict();
+export const inviteListParamsSchema = z.object({ id: listIdSchema });
+export const inviteParamsSchema = z.object({ id: listIdSchema, inviteId: taskIdSchema });
+export const inviteTokenParamsSchema = z.object({ token: z.string().min(16).max(256) });
 
 export const taskParamsSchema = z.object({ id: taskIdSchema });
 export const stepParamsSchema = z.object({ id: stepIdSchema });

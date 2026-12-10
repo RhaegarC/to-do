@@ -229,7 +229,7 @@ describe("canonical D1 schema in the real local engine", () => {
     await env.DB.prepare(
       "INSERT INTO list_invites (id, list_id, invited_email, role, token_hash, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
-      .bind(inviteId, listId, "invitee@example.com", "viewer", id("hash"), timestamp)
+      .bind(inviteId, listId, "invitee@example.com", "editor", id("hash"), timestamp)
       .run();
 
     await env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(firstTask).run();
