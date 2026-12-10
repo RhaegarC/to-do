@@ -6,6 +6,7 @@ import {
 } from "../../shared/attachments";
 import { MAX_ATTACHMENT_BYTES } from "../../shared/constants";
 import { canEditTasks } from "../../shared/roles";
+import { tombstoneImportedEntity } from "../imports/tombstones";
 import { getTaskForUser } from "../tasks/service";
 
 export type AttachmentRecord = {
@@ -212,6 +213,7 @@ export async function deleteAttachment(
     return { ok: false, reason: "not_found" };
   }
 
+  await tombstoneImportedEntity(db, userId, "attachment", attachmentId);
   await db.prepare("DELETE FROM attachments WHERE id = ?").bind(attachmentId).run();
 
   // The row is authoritative. A failed object delete is reconciled by maintenance.

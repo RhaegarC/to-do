@@ -4,6 +4,7 @@ import {
   shouldBecomeDefault,
 } from "../../shared/lists";
 import { canManageList, isListRole, type ListRole } from "../../shared/roles";
+import { tombstoneImportedList } from "../imports/tombstones";
 
 export type { ListRole } from "../../shared/roles";
 
@@ -360,6 +361,8 @@ export async function deleteList(
           .all<{ r2_key: string }>()
       ).results.map((row) => row.r2_key)
     : [];
+
+  await tombstoneImportedList(db, userId, listId);
 
   statements.push(db.prepare("DELETE FROM lists WHERE id = ?").bind(listId));
 

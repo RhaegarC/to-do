@@ -8,6 +8,10 @@ import {
 } from "../../shared/recurrence";
 import { canEditTasks, isListRole, type ListRole } from "../../shared/roles";
 import { getListForUser } from "../lists/service";
+import {
+  tombstoneImportedEntity,
+  tombstoneImportedTask,
+} from "../imports/tombstones";
 
 export type TaskImportance = "low" | "normal" | "high";
 
@@ -883,6 +887,13 @@ export async function deleteTask(
       ).results.map((row) => row.r2_key)
     : [];
 
+  await tombstoneImportedTask(
+    db,
+    userId,
+    taskId,
+    access.task.series_id,
+  );
+
   if (access.task.series_id) {
     await db
       .prepare("DELETE FROM tasks WHERE series_id = ?")
@@ -1037,6 +1048,7 @@ export async function deleteStep(
     return { ok: false, reason: "forbidden" };
   }
 
+  await tombstoneImportedEntity(db, userId, "step", stepId);
   await db.prepare("DELETE FROM task_steps WHERE id = ?").bind(stepId).run();
 
   return { ok: true };
