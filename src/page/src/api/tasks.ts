@@ -126,6 +126,15 @@ export async function fetchTaskSnapshot(
   };
 }
 
+export async function fetchTask(token: string, taskId: string): Promise<ApiTask> {
+  const body = await apiRequest<{ task: ApiTask }>(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}`,
+    token,
+  );
+
+  return body.task;
+}
+
 export async function fetchTasks(
   token: string,
   listId: string,

@@ -14,6 +14,7 @@ import {
   acquireOfflineDrainLock,
   appendOfflineMutation,
   offlineQueueCount,
+  purgeOfflineList,
   queuedListIds,
   readOfflineQueue,
   releaseOfflineDrainLock,
@@ -109,6 +110,20 @@ describe("offline queue storage and replay", () => {
     });
     expect(applied).toEqual({ status: "done", applied: 1 });
     expect(await offlineQueueCount("account", "list-1")).toBe(0);
+  });
+
+  it("purges one list's queued data without touching another", async () => {
+    await appendOfflineMutation("account", update("1"));
+    await appendOfflineMutation("account", {
+      ...update("2"),
+      listId: "list-2",
+    });
+
+    expect((await queuedListIds("account")).sort()).toEqual(["list-1", "list-2"]);
+    await purgeOfflineList("account", "list-1");
+    expect(await readOfflineQueue("account", "list-1")).toEqual([]);
+    expect(await queuedListIds("account")).toEqual(["list-2"]);
+    expect(await offlineQueueCount("account", "list-2")).toBe(1);
   });
 
   it("holds one drain lock at a time", async () => {

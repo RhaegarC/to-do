@@ -20,6 +20,7 @@ export type ReplayResult =
       applied: number;
       message: string;
       reason: "missing" | "shared" | "conflict" | "forbidden";
+      mutation?: OfflineMutation;
     };
 
 function tokenExpiry(token: string): number {
@@ -149,6 +150,18 @@ export async function appendOfflineMutation(
   await writeIndex(accountKey, [...(await readIndex(accountKey)), mutation.listId]);
 }
 
+export async function replaceOfflineQueue(
+  accountKey: string,
+  listId: string,
+  queue: OfflineMutation[],
+): Promise<void> {
+  await saveQueue(accountKey, listId, queue);
+
+  if (queue.length) {
+    await writeIndex(accountKey, [...(await readIndex(accountKey)), listId]);
+  }
+}
+
 async function saveQueue(
   accountKey: string,
   listId: string,
@@ -221,6 +234,7 @@ export async function replayOfflineQueue(
         applied,
         message: replayBlockMessage(reason),
         reason,
+        mutation,
       };
     }
 
@@ -230,6 +244,22 @@ export async function replayOfflineQueue(
   }
 
   return { status: "done", applied };
+}
+
+export async function purgeOfflineList(
+  accountKey: string,
+  listId: string,
+): Promise<void> {
+  await set(queueStorageKey(accountKey, listId), []);
+  const index = await readIndex(accountKey);
+  await writeIndex(
+    accountKey,
+    index.filter((entry) => entry !== listId),
+  );
+
+  if (!(await readIndex(accountKey)).length) {
+    await clearOfflineAuth();
+  }
 }
 
 export async function clearOfflineQueues(accountKey: string): Promise<void> {
