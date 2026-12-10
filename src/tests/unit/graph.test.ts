@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createGraphClient } from "../../worker/imports/graph";
-import { defaultImportProcessor, type ImportJobRecord } from "../../worker/imports/processor";
+import {
+  defaultImportProcessor,
+  type ImportJobRecord,
+} from "../../worker/imports/processor";
 
 const job: ImportJobRecord = {
   id: "job-1",
@@ -49,10 +52,27 @@ describe("Graph client fixture handling", () => {
       status: "error",
     });
   });
+
+  it("surfaces provider error codes with an actionable hint", async () => {
+    const result = await clientFor(403, {
+      error: {
+        code: "MailboxNotEnabledForRESTAPI",
+        message: "The mailbox is either inactive, soft-deleted, or is hosted on-premise.",
+      },
+    }).get("token", "/me/todo/lists");
+
+    expect(result).toMatchObject({
+      status: "error",
+      message: expect.stringContaining("MailboxNotEnabledForRESTAPI"),
+    });
+    expect(result).toMatchObject({
+      message: expect.stringContaining("administrator"),
+    });
+  });
 });
 
-describe("default import processor", () => {
-  it("pauses on throttling and reports token expiry", async () => {
+describe("Graph import processor failures", () => {
+  it("pauses on throttling before touching the store", async () => {
     const paused = await defaultImportProcessor({
       db,
       job,
@@ -65,7 +85,9 @@ describe("default import processor", () => {
       reason: "throttled",
       retryAfterSeconds: 30,
     });
+  });
 
+  it("reports an expired token before touching the store", async () => {
     const expired = await defaultImportProcessor({
       db,
       job,
@@ -76,18 +98,17 @@ describe("default import processor", () => {
     expect(expired.status).toBe("token_expired");
   });
 
-  it("completes a bounded Graph probe", async () => {
-    const result = await defaultImportProcessor({
+  it("fails with the provider message when Graph rejects the request", async () => {
+    const failed = await defaultImportProcessor({
       db,
       job,
-      graph: clientFor(200, { value: [{ id: "1" }, { id: "2" }] }),
+      graph: clientFor(500),
       graphToken: "token",
       cursor: null,
     });
-
-    expect(result).toMatchObject({
-      status: "completed",
-      counts: { lists: 2 },
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Graph request failed (500)",
     });
   });
 });

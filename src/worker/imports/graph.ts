@@ -15,6 +15,39 @@ function retryAfterSeconds(response: Response): number {
   return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60;
 }
 
+type GraphErrorBody = {
+  error?: { code?: string; message?: string };
+};
+
+const PROVIDER_HINTS: Record<string, string> = {
+  MailboxNotEnabledForRESTAPI:
+    "Microsoft To Do is not enabled for this account. Ask your Microsoft 365 administrator to enable it, or sign in with a personal Microsoft account.",
+  ErrorAccessDenied:
+    "Microsoft did not grant access to your To Do data. Consent to the Tasks.Read permission and try again.",
+  ErrorInvalidIdMalformed:
+    "Microsoft returned an item that cannot be imported. The remaining items will still be imported.",
+};
+
+async function providerError(response: Response): Promise<string> {
+  let code: string | undefined;
+  let message: string | undefined;
+
+  try {
+    const body = (await response.json()) as GraphErrorBody;
+    code = body.error?.code;
+    message = body.error?.message;
+  } catch {
+    // A non-JSON provider error falls back to the HTTP status.
+  }
+
+  if (code) {
+    const hint = PROVIDER_HINTS[code] ?? message;
+    return hint ? `${code}: ${hint}` : code;
+  }
+
+  return `Graph request failed (${response.status})`;
+}
+
 export function createGraphClient(fetcher: typeof fetch = fetch): GraphClient {
   return {
     async get<T>(token: string, path: string): Promise<GraphResult<T>> {
@@ -42,7 +75,7 @@ export function createGraphClient(fetcher: typeof fetch = fetch): GraphClient {
         }
 
         if (!response.ok) {
-          return { status: "error", message: `Graph request failed (${response.status})` };
+          return { status: "error", message: await providerError(response) };
         }
 
         return { status: "ok", data: (await response.json()) as T };

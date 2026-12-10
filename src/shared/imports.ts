@@ -6,6 +6,13 @@ export type ImportJobStatus = "running" | "paused" | "completed" | "failed" | "c
 
 export type ImportCounts = Record<string, number>;
 
+export type TombstoneEntityType =
+  | "list"
+  | "task"
+  | "step"
+  | "attachment"
+  | "linked_resource";
+
 export function isActiveImportStatus(status: string): boolean {
   return status === "running" || status === "paused";
 }
