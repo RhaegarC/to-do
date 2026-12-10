@@ -54,6 +54,7 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         globPatterns: ["**/*.{js,css,html,png,jpeg,svg,woff2}"],
         cleanupOutdatedCaches: true,
+        importScripts: ["offline-sync.js"],
       },
     }),
   ],

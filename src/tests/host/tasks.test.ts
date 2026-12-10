@@ -96,6 +96,43 @@ async function createApiTask(
 }
 
 describe("task API", () => {
+  it("does not duplicate a replayed client-generated task or step id", async () => {
+    const owner = identity();
+    const list = await createApiList(owner, "Idempotent");
+    const taskId = crypto.randomUUID();
+    const first = await createApiTask(owner, list.id, { id: taskId, title: "Once" });
+    const replay = await request(owner, `/api/v1/lists/${list.id}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({ id: taskId, title: "Once" }),
+    });
+    expect(replay.status).toBe(409);
+
+    const count = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM tasks WHERE id = ?",
+    )
+      .bind(taskId)
+      .first<{ total: number }>();
+    expect(count).toEqual({ total: 1 });
+
+    const stepId = crypto.randomUUID();
+    const created = await request(owner, `/api/v1/tasks/${first.id}/steps`, {
+      method: "POST",
+      body: JSON.stringify({ id: stepId, title: "Step" }),
+    });
+    expect(created.status).toBe(201);
+    const stepReplay = await request(owner, `/api/v1/tasks/${first.id}/steps`, {
+      method: "POST",
+      body: JSON.stringify({ id: stepId, title: "Step" }),
+    });
+    expect(stepReplay.status).toBe(409);
+    const steps = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM task_steps WHERE id = ?",
+    )
+      .bind(stepId)
+      .first<{ total: number }>();
+    expect(steps).toEqual({ total: 1 });
+  });
+
   it("creates, reads, updates, completes, reorders, moves, and deletes a task", async () => {
     const owner = identity();
     const firstList = await createApiList(owner, "First");
