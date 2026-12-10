@@ -805,6 +805,7 @@ integers 0/1. D1 always enforces foreign keys.
 | `include_shared` | INTEGER | NOT NULL default 0 |
 | `phase` | TEXT | NOT NULL |
 | `cursor` | TEXT | NULL (JSON) |
+| `tick_lock` | TEXT | NULL (single-flight tick lease token) |
 | `counts` | TEXT | NOT NULL default `{}` (JSON) |
 | `summary` | TEXT | NULL (JSON) |
 | `error` | TEXT | NULL |

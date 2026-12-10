@@ -202,6 +202,14 @@ export const inviteListParamsSchema = z.object({ id: listIdSchema });
 export const inviteParamsSchema = z.object({ id: listIdSchema, inviteId: taskIdSchema });
 export const inviteTokenParamsSchema = z.object({ token: z.string().min(16).max(256) });
 
+export const importCreateSchema = z
+  .object({ includeShared: z.boolean().default(false) })
+  .strict();
+export const importTickSchema = z
+  .object({ cursor: z.string().max(4096).optional() })
+  .strict();
+export const importParamsSchema = z.object({ id: z.string().min(1).max(64) });
+
 export const taskParamsSchema = z.object({ id: taskIdSchema });
 export const stepParamsSchema = z.object({ id: stepIdSchema });
 
