@@ -1,6 +1,6 @@
 # Feature 15 — Attachments and R2
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 15
 
@@ -8,7 +8,7 @@
 
 **PRD:** FR-AT-01–FR-AT-08, §9.1, §9.2, §12.1, §12.6
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The
+**Design:** [`/Figma`](../../../../Figma); see the [design parity contract](../../00-design-parity.md). The
 attachment pane, upload progress, download action, and delete confirmation are UI-bearing.
 
 ## Summary
