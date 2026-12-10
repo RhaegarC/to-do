@@ -417,7 +417,7 @@ required for v1.
 - **FR-AT-01 — Upload.** An editor can upload a file up to **25 MB** to a task via the Worker. The
   Worker streams the body to R2; the file is never buffered whole in memory.
   *Acceptance:* a 25 MB file round-trips; a 25 MB + 1 byte file is rejected with 413.
-- **FR-AT-02 — Limits.** Maximum 50 attachments per task. Filename ≤255 characters and sanitized
+- **FR-AT-02 — Limits.** Maximum 5 attachments per task. Filename ≤255 characters and sanitized
   for storage/response. Content type is stored but never trusted for rendering.
 - **FR-AT-03 — Download.** Only current list members may download. Responses use
   `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, a sanitized filename,

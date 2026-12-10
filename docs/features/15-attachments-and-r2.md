@@ -14,14 +14,14 @@ attachment pane, upload progress, download action, and delete confirmation are U
 ## Summary
 
 Add private file attachments backed by R2: upload, download, and delete through the Worker, capped
-at 25 MiB per file and 50 files per task, with membership-only access, forced-download headers, and
+at 25 MiB per file and 5 files per task, with membership-only access, forced-download headers, and
 hard-delete cleanup. The bucket is never public.
 
 ## Scope
 
 - Add `POST /tasks/:id/attachments` (multipart, streamed to R2), `GET /attachments/:id`, and `DELETE
   /attachments/:id`.
-- Enforce 25 MiB (26,214,400 bytes), 50 attachments per task, filename length/sanitization, and
+- Enforce 25 MiB (26,214,400 bytes), 5 attachments per task, filename length/sanitization, and
   stored content type.
 - Serve downloads only to current list members with `Content-Disposition: attachment`,
   `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, and no inline rendering.
@@ -35,7 +35,7 @@ hard-delete cleanup. The bucket is never public.
 ## Acceptance criteria
 
 - [ ] A 25 MiB file uploads and downloads intact; 25 MiB + 1 byte returns 413.
-- [ ] The 51st attachment on a task is rejected; the 50th succeeds.
+- [ ] The 6th attachment on a task is rejected; the 5th succeeds.
 - [ ] Only current list members can upload, download, or delete; a non-member gets 404.
 - [ ] Responses force download, set `nosniff`, sanitize the filename, and never render inline.
 - [ ] Deleting an attachment, task, or list removes the R2 object (or queues reconciliation).
