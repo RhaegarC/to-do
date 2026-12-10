@@ -21,7 +21,7 @@ losing the local draft.
 
 | Subtask | Scope | Depends on | Status |
 |---|---|---|---|
-| [16 — Import job orchestration](16-import-job-orchestration.md) | `import_jobs`, one running job/user, tick contract, cursor/phase/counts, 429 and token-expiry handling, cancel. | 04, 06, 07, 11 | Planned |
+| [16 — Import job orchestration](archive/sprint-4/16-import-job-orchestration.md) | `import_jobs`, one running job/user, tick contract, cursor/phase/counts, 429 and token-expiry handling, cancel. | 04, 06, 07, 11 | Archived |
 | [17 — Graph content import](17-graph-content-import.md) | Graph v1.0 lists/tasks/steps/links/recurrence mapping, `isOwner`/`isShared` filter, merge-new, tombstones, summary, partial failures. | 16 | Planned |
 | [18 — Graph attachments, recurrence, and wizard](18-graph-attachments-recurrence-and-wizard.md) | Attachment `$value` streaming to R2, oversize records, recurrence import status, shared-list opt-in, wizard/summary UI. | 14, 15, 17 | Planned |
 | [19 — Offline mutation queue](19-offline-mutation-queue.md) | Queue for unshared lists, client UUIDv7 IDs, idempotent replay, membership-change block, background-sync fallback. | 07, 10, 11 | Planned |
