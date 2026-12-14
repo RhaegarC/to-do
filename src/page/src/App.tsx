@@ -8,6 +8,7 @@ import {
   Check,
   CloudDownload,
   Download,
+  FileJson,
   GripVertical,
   ListChecks,
   Loader2,
@@ -106,6 +107,7 @@ import {
 } from "./offlineQueue";
 import AccountDialog from "./AccountDialog";
 import ConflictDialog, { type OfflineConflict } from "./ConflictDialog";
+import ExportDialog from "./ExportDialog";
 import { POLL_INTERVAL_MS, isIdle, nextPollDelay } from "../../shared/polling";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
@@ -763,6 +765,7 @@ function Workspace({
   const [membersOpen, setMembersOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [queuedChanges, setQueuedChanges] = useState(0);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -2542,6 +2545,16 @@ function Workspace({
           Import from Microsoft To Do
         </button>
 
+        <button
+          className="flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#3b3a39] dark:text-[#69a7ff]"
+          onClick={() => setExportOpen(true)}
+          disabled={offline}
+          title={offline ? "Connect to the internet to export" : undefined}
+        >
+          <FileJson className="size-[18px]" aria-hidden="true" />
+          Export data
+        </button>
+
         {installAvailable && (
           <button
             className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] dark:border-[#3b3a39] dark:text-[#69a7ff]"
@@ -3159,6 +3172,14 @@ function Workspace({
           token={token}
           onClose={() => setImportOpen(false)}
           onImported={onImported}
+        />
+      )}
+
+      {exportOpen && (
+        <ExportDialog
+          token={token}
+          lists={lists}
+          onClose={() => setExportOpen(false)}
         />
       )}
 
