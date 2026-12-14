@@ -21,7 +21,14 @@
     "db:migrate:local": "wrangler d1 migrations apply todo-dev --local",
     "db:migrate:dev": "wrangler d1 migrations apply todo-dev --remote --env=\"\"",
     "db:migrate:prod": "wrangler d1 migrations apply todo-prod --remote --env prod",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "test:page": "vitest run --config vitest.unit.config.ts --passWithNoTests page/test",
+    "test:shared": "vitest run --config vitest.unit.config.ts --passWithNoTests shared/test",
+    "test:worker": "npm run test:worker:unit && npm run test:worker:model && npm run test:worker:db && npm run test:worker:host",
+    "test:worker:unit": "vitest run --config vitest.unit.config.ts --passWithNoTests worker/test/unit",
+    "test:worker:model": "vitest run --config vitest.model.config.ts --passWithNoTests",
+    "test:worker:db": "vitest run --config vitest.db.config.ts --passWithNoTests",
+    "test:worker:host": "vitest run --config vitest.host.config.ts --passWithNoTests"
   },
   "dependencies": {
     "@azure/msal-browser": "^5.31.0",

@@ -16,7 +16,7 @@ export default defineConfig({
     }),
   ],
   test: {
-    include: ["tests/host/**/*.test.ts"],
-    setupFiles: ["./tests/setup-d1.ts"],
+    include: ["worker/test/host/**/*.test.ts"],
+    setupFiles: ["./worker/test/setup-d1.ts"],
   },
 });

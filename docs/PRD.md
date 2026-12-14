@@ -1106,23 +1106,25 @@ import tick. The Worker never stores that token.
 │   ├── components.json
 │   ├── .env.example
 │   ├── page/          # Vite React app (Pages project)
+│   │   └── test/      # Page-module tests
 │   ├── worker/        # Hono Worker entry, routes, services, db
+│   │   └── test/      # unit, model, database, and host Worker tests
 │   ├── shared/        # Zod schemas, API types, constants (imported by both)
-│   ├── migrations/    # Drizzle-generated SQL applied by wrangler
-│   └── tests/         # unit, model, database, and host test tiers
+│   │   └── test/      # Shared-module tests
+│   └── migrations/    # Drizzle-generated SQL applied by wrangler
+├── .github/           # PR CI workflow
 ├── .gitignore
 ├── LICENSE
 └── README.md
 ```
 
-The repository root holds only `docs/`, `Figma/`, `src/`, `.gitignore`, `LICENSE`, and `README.md`.
-All source, tests, dependency manifests, and build/test tooling live under `/src`; run npm commands
-from there. `/src/shared`, `/src/migrations`, and `/src/tests` are the additions to the requested
-`/src/page` + `/src/worker` split. `/src/shared` holds the contract types and validators both sides
-must agree on; `/src/migrations` holds the Drizzle-generated SQL applied by Wrangler; `/src/tests`
-holds the four test tiers. If the split must be literal, the shared files can live under
-`/src/worker/shared` and be imported by the page build, at the cost of a slightly awkward dependency
-direction.
+The repository root holds only `docs/`, `Figma/`, `src/`, `.github/`, `.gitignore`, `LICENSE`, and
+`README.md`. All source, tests, dependency manifests, and build/test tooling live under `/src`; run
+npm commands from there. Each module owns its tests: `/src/page/test`, `/src/shared/test`, and
+`/src/worker/test/{unit,model,db,host}`. `/src/shared` holds the contract types and validators both
+sides must agree on; `/src/migrations` holds the Drizzle-generated SQL applied by Wrangler. The
+`.github/workflows/pr-tests.yml` PR check runs only the modules changed toward `develop`, and the
+full suite toward `master`.
 
 ### 11.3 Deployment
 
