@@ -1,6 +1,6 @@
 # Feature 24 — Accessibility and performance
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 24
 
@@ -8,7 +8,8 @@
 
 **PRD:** §8.4, §14.1, §14.7
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). Empty,
+**Design:** [`/Figma`](../../../../Figma); see the
+[design parity contract](../../00-design-parity.md). Empty,
 error, loading, focus, contrast, and reduced-motion states are UI-bearing.
 
 ## Summary

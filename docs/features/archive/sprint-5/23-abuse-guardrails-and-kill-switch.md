@@ -1,6 +1,6 @@
 # Feature 23 — Abuse guardrails and kill switch
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 23
 
@@ -8,7 +8,8 @@
 
 **PRD:** §12.6, §14.6, §12.7
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md).
+**Design:** [`/Figma`](../../../../Figma); see the
+[design parity contract](../../00-design-parity.md).
 429/503 and kill-switch notices are UI-bearing and extend the prototype's error/status patterns.
 
 ## Summary
