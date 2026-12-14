@@ -6,11 +6,9 @@
   "scripts": {
     "dev:page": "vite",
     "build:page": "vite build",
-    "build:worker": "wrangler deploy --dry-run --outdir dist/worker --env=\"\"",
+    "build:worker": "wrangler deploy --dry-run --outdir dist/worker",
     "ci:page": "npm test && npm run build:page",
     "ci:worker": "npm test && npm run build:worker",
-    "deploy:worker:dev": "wrangler deploy --env=\"\"",
-    "deploy:worker:prod": "wrangler deploy --env prod",
     "test": "npm run test:unit && npm run test:model && npm run test:db && npm run test:host",
     "test:unit": "vitest run --config vitest.unit.config.ts --passWithNoTests",
     "test:model": "vitest run --config vitest.model.config.ts --passWithNoTests",
@@ -18,9 +16,8 @@
     "test:host": "vitest run --config vitest.host.config.ts --passWithNoTests",
     "typecheck": "tsc -p tsconfig.page.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.tools.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "wrangler d1 migrations apply todo-dev --local",
-    "db:migrate:dev": "wrangler d1 migrations apply todo-dev --remote --env=\"\"",
-    "db:migrate:prod": "wrangler d1 migrations apply todo-prod --remote --env prod",
+    "db:migrate:local": "wrangler d1 migrations apply todo-prod --local",
+    "db:migrate:prod": "wrangler d1 migrations apply todo-prod --remote",
     "cf-typegen": "wrangler types",
     "test:page": "vitest run --config vitest.unit.config.ts --passWithNoTests page/test",
     "test:shared": "vitest run --config vitest.unit.config.ts --passWithNoTests shared/test",
@@ -28,7 +25,8 @@
     "test:worker:unit": "vitest run --config vitest.unit.config.ts --passWithNoTests worker/test/unit",
     "test:worker:model": "vitest run --config vitest.model.config.ts --passWithNoTests",
     "test:worker:db": "vitest run --config vitest.db.config.ts --passWithNoTests",
-    "test:worker:host": "vitest run --config vitest.host.config.ts --passWithNoTests"
+    "test:worker:host": "vitest run --config vitest.host.config.ts --passWithNoTests",
+    "deploy:worker": "wrangler deploy"
   },
   "dependencies": {
     "@azure/msal-browser": "^5.31.0",

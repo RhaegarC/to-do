@@ -25,7 +25,7 @@ archived.
 
 | Sprint | Mission | Main outcome | Features | Depends on |
 |---|---|---|---|---|
-| 1 | [Foundations](archive/sprint-1/00-mission-01-sprint.md) | Pages/Worker skeleton, canonical D1 schema, Entra sign-in, API host conventions, test tiers; Cloudflare dev deployment deferred | 01–05 | — |
+| 1 | [Foundations](archive/sprint-1/00-mission-01-sprint.md) | Pages/Worker skeleton, canonical D1 schema, Entra sign-in, API host conventions, test tiers; Cloudflare production deployment deferred | 01–05 | — |
 | 2 | [Personal core](archive/sprint-2/00-mission-02-sprint.md) | Lists, tasks, steps, search, smart views, installable PWA with offline reads | 06–10 | Sprint 1 |
 | 3 | [Collaboration and task depth](archive/sprint-3/00-mission-03-sprint.md) | Sharing, invites, shared-list polling, recurrence, private attachments | 11–15 | Sprint 2 |
 | 4 | [Migration and offline continuity](archive/sprint-4/00-mission-04-sprint.md) | Resumable Graph import with attachments/recurrence, offline write queue, conflict review | 16–20 | Sprint 3 |
@@ -35,7 +35,7 @@ Every sprint has five features. When a new feature appears, attach it to the the
 to (or to `backlog.md`); do not create a two-feature sprint.
 
 Sprint 1 is archived with one explicit deferral: the owner will create the Cloudflare projects and
-run the dev deployment later. That deployment is tracked in the archived mission, not as unfinished
+run the production deployment later. That deployment is tracked in the archived mission, not as unfinished
 product code.
 
 ## Planning decisions

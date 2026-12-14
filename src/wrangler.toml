@@ -1,4 +1,4 @@
-name = "todo"
+name = "todo-prod"
 main = "worker/index.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
@@ -6,38 +6,21 @@ compatibility_flags = ["nodejs_compat"]
 [observability]
 enabled = true
 
-# Dev (top-level) non-secret configuration. Set real values in the Workers Builds dashboard.
+# Production non-secret configuration. Local development uses these bindings
+# with Wrangler's local D1/R2 emulation and overrides local values in .dev.vars.
 [vars]
 # The app registration client ID, used as the expected API audience.
-ENTRA_API_CLIENT_ID = ""
-ALLOWED_ORIGINS = "http://localhost:5173,https://dev-app.example.com,https://*.todo-dev.pages.dev"
+ENTRA_API_CLIENT_ID = "aee784a3-9bf2-4fce-92ed-ea520469b4b5"
+ALLOWED_ORIGINS = "https://todo.nioh.uk,http://localhost:5173"
+RESEND_FROM_EMAIL = "notifications@nioh.uk"
+KILL_SWITCH = "false"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "todo-dev"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_name = "todo-prod"
+database_id = "001e11e4-1e6f-4fc9-858c-0238d676be89"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "BUCKET"
-bucket_name = "todo-attachments-dev"
-
-[env.prod]
-name = "todo-prod"
-
-[env.prod.vars]
-# The app registration client ID, used as the expected API audience.
-ENTRA_API_CLIENT_ID = ""
-ALLOWED_ORIGINS = "https://app.example.com,http://localhost:5173"
-RESEND_FROM_EMAIL = ""
-KILL_SWITCH = "false"
-
-[[env.prod.d1_databases]]
-binding = "DB"
-database_name = "todo-prod"
-database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "migrations"
-
-[[env.prod.r2_buckets]]
-binding = "BUCKET"
-bucket_name = "todo-attachments-prod"
+bucket_name = "todo-attr-prod"

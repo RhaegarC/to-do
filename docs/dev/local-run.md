@@ -17,8 +17,8 @@ npm run db:migrate:local
 ```
 
 This applies every SQL file in `src/migrations/` to the local D1 database bound as `DB` (logical
-name `todo-dev`). The placeholder `database_id` in `wrangler.toml` is fine for local use. A second
-run reports `No migrations to apply`.
+name `todo-prod`). Wrangler uses its local D1/R2 emulation, so the committed production resource IDs are
+not modified by local commands. A second run reports `No migrations to apply`.
 
 Local data is stored under `src/.wrangler/state/v3/d1`. To reset the local database, stop the
 Worker and delete that directory, then run the migration again:
@@ -68,10 +68,10 @@ Keep secrets out of `.env`. For local runs they belong in `.dev.vars`; for deplo
 ### Start up command
 
 ```text
-npx wrangler dev --env="" --port 8787
+npx wrangler dev --port 8787
 ```
 
-This starts the top-level dev environment at `http://localhost:8787`, with local D1 and R2 bindings.
+This starts the Worker locally at `http://localhost:8787`, with emulated D1 and R2 bindings.
 `.dev.vars` overrides the local values in `wrangler.toml`.
 
 Check liveness:
@@ -123,7 +123,7 @@ Open `http://localhost:5173`. If Vite chooses a different port, update `ALLOWED_
 ```text
 # Terminal 1
 npm run db:migrate:local
-npx wrangler dev --env="" --port 8787
+npx wrangler dev --port 8787
 
 # Terminal 2
 npm run dev:page
