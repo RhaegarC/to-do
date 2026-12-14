@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { INVITE_PREVIEW_RATE_LIMIT_PER_MINUTE } from "../../shared/limits";
 import {
   inviteCreateSchema,
   inviteListParamsSchema,
@@ -62,7 +63,11 @@ export function previewInviteHandler(c: AppContext) {
     c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
     "unknown";
 
-  const limit = previewLimiter.check(`preview:${ip}`, 30, 60_000);
+  const limit = previewLimiter.check(
+    `preview:${ip}`,
+    INVITE_PREVIEW_RATE_LIMIT_PER_MINUTE,
+    60_000,
+  );
 
   if (!limit.allowed) {
     c.header("Retry-After", String(limit.retryAfterSeconds));

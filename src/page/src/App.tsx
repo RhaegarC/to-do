@@ -2,6 +2,7 @@ import type { AccountInfo } from "@azure/msal-browser";
 import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
 import { useRegisterSW } from "virtual:pwa-register/react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Calendar,
@@ -124,6 +125,7 @@ type MeResponse = {
     defaultListId: string | null;
   };
   pendingInviteCount: number;
+  killSwitch?: boolean;
 };
 
 type DialogState = { kind: "rename"; list: ApiList } | null;
@@ -2538,8 +2540,14 @@ function Workspace({
         <button
           className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#3b3a39] dark:text-[#69a7ff]"
           onClick={() => setImportOpen(true)}
-          disabled={offline}
-          title={offline ? "Connect to the internet to import" : undefined}
+          disabled={offline || Boolean(me.killSwitch)}
+          title={
+            me.killSwitch
+              ? "Imports are temporarily paused"
+              : offline
+                ? "Connect to the internet to import"
+                : undefined
+          }
         >
           <CloudDownload className="size-[18px]" aria-hidden="true" />
           Import from Microsoft To Do
@@ -2747,6 +2755,19 @@ function Workspace({
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
+            </div>
+          )}
+
+          {me.killSwitch && (
+            <div
+              className="mb-4 flex items-start gap-2 rounded-sm border border-[#f2d9a6] bg-[#fff7e6]/95 px-3 py-2.5 text-xs text-[#7a5a12] shadow-sm dark:border-[#6b5526] dark:bg-[#3a2f19]/95 dark:text-[#f2d9a6]"
+              role="status"
+            >
+              <AlertTriangle className="mt-0.5 size-4 flex-none" aria-hidden="true" />
+              <span>
+                Imports and uploads are temporarily paused. Your lists remain available for reading
+                and editing.
+              </span>
             </div>
           )}
 
@@ -3090,6 +3111,7 @@ function Workspace({
           token={token}
           offline={offline}
           canWrite={selectedTaskCanWrite}
+          killSwitch={Boolean(me.killSwitch)}
           myDay={myDayTaskIds.has(selectedTask.id)}
           myDayDisabled={offline}
           onClose={() => setSelectedTaskId(null)}
@@ -3519,6 +3541,7 @@ type TaskDetailProps = {
   token: string;
   offline: boolean;
   canWrite: boolean;
+  killSwitch: boolean;
   myDay: boolean;
   myDayDisabled: boolean;
   onClose: () => void;
@@ -3542,6 +3565,7 @@ function TaskDetail({
   token,
   offline,
   canWrite,
+  killSwitch,
   myDay,
   myDayDisabled,
   onClose,
@@ -4146,6 +4170,7 @@ function TaskDetail({
           token={token}
           canWrite={canWrite}
           offline={offline}
+          uploadsDisabled={killSwitch}
         />
 
         {canWrite && (

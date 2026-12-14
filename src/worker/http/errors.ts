@@ -12,6 +12,7 @@ export type ApiErrorCode =
   | "payload_too_large"
   | "validation_failed"
   | "rate_limited"
+  | "service_unavailable"
   | "internal_error";
 
 export type AppEnv = {
@@ -42,6 +43,8 @@ export function statusToCode(status: number): ApiErrorCode {
       return "validation_failed";
     case 429:
       return "rate_limited";
+    case 503:
+      return "service_unavailable";
     default:
       return status >= 500 ? "internal_error" : "bad_request";
   }
