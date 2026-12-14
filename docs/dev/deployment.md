@@ -1,88 +1,86 @@
-# Deployment and environments
+# Deployment
 
-ToDo runs on two Cloudflare Workers Builds projects with separate `dev` and `prod` resources. This
-guide is the deployment runbook; it does not commit secrets or real resource IDs.
+ToDo runs on one Cloudflare production environment: one Pages project and one Worker. Local
+development uses Wrangler's local D1/R2 emulation.
+
+This runbook does not commit secrets.
 
 ## Topology
 
-| Resource | Dev | Prod |
-|---|---|---|
-| Pages project | `todo-dev` (branch `develop`) | `todo-prod` (branch `master`) |
-| Worker | top-level `wrangler.toml` | `env.prod` |
-| D1 | `todo-dev` | `todo-prod` |
-| R2 | `todo-attachments-dev` | `todo-attachments-prod` |
-| API origin | `https://dev-api.example.com` | `https://api.example.com` |
-| Page origin | `https://dev-app.example.com` | `https://app.example.com` |
+| Resource | Production |
+|---|---|
+| Pages project | `todo-prod` (branch `master`) |
+| Worker | `todo-prod` |
+| D1 | `todo-prod` |
+| R2 | `todo-attr-prod` |
+| Page origin | `https://todo.nioh.uk` |
+| API origin | The deployed Worker URL configured in Pages as `VITE_API_BASE_URL` |
 
-Replace every `example.com` name and every zero D1 ID in `src/wrangler.toml` with the real
-resources. Do not commit Cloudflare API tokens.
+The D1 ID and R2 bucket name are committed in `src/wrangler.toml`; they are identifiers, not
+credentials. Do not commit Cloudflare API tokens or Worker secrets.
 
 ## Cloudflare Pages
 
-Create a Pages project with:
+Create one Pages project with:
 
 - **Root directory:** `src`
 - **Build command:** `npm run ci:page`
 - **Build output:** `dist/page`
 - **Production branch:** `master`
-- **Preview branch:** `develop`
 
-`ci:page` runs the full offline test suite (unit, model, database, host) before `vite build`; a
-failing test fails the build.
+`ci:page` runs the full test suite before `vite build`; a failing test fails the build.
 
-Set these environment variables per Pages environment:
+Set these production Pages variables:
 
 | Variable | Purpose |
 |---|---|
 | `VITE_ENTRA_SPA_CLIENT_ID` | The app registration client ID |
-| `VITE_API_BASE_URL` | Dev or prod Worker origin |
+| `VITE_API_BASE_URL` | The deployed Worker origin |
 
-Do not put Worker secrets in Pages. The production Pages origin is `https://app.example.com`; the
-stable dev alias is `https://dev-app.example.com`. Arbitrary preview URLs are not API origins; use
-the dev alias for dev API traffic. The dev Worker's CORS pattern covers the Pages preview subdomain
-so a preview build can still load assets from the dev alias.
+Do not add preview origins to the Worker CORS allowlist. Preview builds are not API clients.
 
 ## Worker
 
-Create a Worker project with:
+Create one Worker project with:
 
 - **Root directory:** `src`
 - **Build command:** `npm run ci:worker`
-- **Deploy command (dev):** `npm run deploy:worker:dev`
-- **Deploy command (prod):** `npm run deploy:worker:prod`
+- **Deploy command:** `npm run deploy:worker`
 
 `ci:worker` runs the full test suite before the Wrangler dry-run bundle. If Workers Builds cannot run
-the `workerd`-backed database tier, the build must install a documented pre-deploy gate and fail
-until it passes; do not silently skip the database tier.
+the `workerd`-backed database tier, the build must fail rather than silently skip it.
+
+Cloudflare automatically builds and deploys after merge; no manual build or deployment is required.
 
 ### Bindings
 
-`src/wrangler.toml` declares D1 (`DB`) and R2 (`BUCKET`) for both environments. Replace:
-
-- `database_id` values with the real D1 IDs.
-- `database_name` values with the real database names.
-- `bucket_name` values with the real R2 bucket names.
+`src/wrangler.toml` declares the production D1 (`DB`) and R2 (`BUCKET`) bindings. Keep the actual
+`database_id` and `bucket_name` in the file; they are not secrets. The R2 bucket must be private.
 
 ### Non-secret variables
 
-| Variable | Dev | Prod |
-|---|---|---|
-| `ENTRA_API_CLIENT_ID` | Registration client ID / API audience | Registration client ID / API audience |
-| `ALLOWED_ORIGINS` | `http://localhost:5173,https://dev-app.example.com,https://*.todo-dev.pages.dev` | `https://app.example.com,http://localhost:5173` |
-| `RESEND_FROM_EMAIL` | verified sender | verified sender |
-| `KILL_SWITCH` | `false` | `false` |
+| Variable | Value |
+|---|---|
+| `ENTRA_API_CLIENT_ID` | Registration client ID / API audience |
+| `ALLOWED_ORIGINS` | `https://todo.nioh.uk,http://localhost:5173` |
+| `RESEND_FROM_EMAIL` | Verified Resend sender |
+| `KILL_SWITCH` | `false` normally; `true` during incident isolation |
+| `LOG_REQUESTS` | Unset/true normally; `false` only for test or incident isolation |
 
-The production allowlist deliberately contains no preview wildcard. The dev allowlist contains the
-`https://*.todo-dev.pages.dev` pattern; `src/worker/http/cors.ts` matches one subdomain level and
-requires HTTPS.
+The allowlist deliberately contains no preview wildcard.
 
 ### Secrets
 
-Set these per environment with `wrangler secret put`; never put them in `wrangler.toml`, `.env`,
-Pages variables, or the client bundle:
+Set these with `wrangler secret put`; never put them in `wrangler.toml`, `.env`, Pages variables, or
+the client bundle:
 
-- `EXPORT_SIGNING_SECRET`
-- `RESEND_API_KEY`
+```text
+cd src
+npx wrangler secret put EXPORT_SIGNING_SECRET
+npx wrangler secret put RESEND_API_KEY
+```
+
+Use `src/.dev.vars` for local-only values.
 
 ## Test gates
 
@@ -93,44 +91,35 @@ npm run ci:worker   # full test suite + Worker dry-run bundle
 npm run typecheck
 ```
 
-Both CI scripts fail the build when any tier fails. The database tier always runs against the real
-local D1 through `@cloudflare/vitest-plugin`; it is not skipped.
+Both CI scripts fail the build when any tier fails. The database tier always runs against real local
+D1 through `@cloudflare/vitest-plugin`; it is not skipped.
 
 ## Migrations
 
 ```text
 npm run db:migrate:local   # local D1 only
-npm run db:migrate:dev     # remote dev D1; explicit operator action
-npm run db:migrate:prod    # remote prod D1; guarded, explicit operator action
+npm run db:migrate:prod    # remote production D1; guarded, explicit operator action
 ```
 
-- Preview builds never apply migrations.
+- Workers Builds never applies migrations.
 - Before a destructive migration, take a backup and confirm D1 Time Travel covers the window.
 - Migrations must be backward-compatible for at least one Worker release.
 - A destructive migration ships separately from the code that depends on it.
 
 ## Rollback
 
-- Roll back the Worker to the previous version in Cloudflare.
+- Roll back the Worker and Pages deployments to the previous Cloudflare versions.
+- Set `KILL_SWITCH=true` first if writes or imports are causing damage.
 - D1 Time Travel provides point-in-time restore; run a restore drill before launch.
 - R2 objects survive Worker rollback; do not delete attachments as part of a code rollback.
 - If a migration is not backward-compatible, restore the database before rolling back the Worker.
 
 ## Verification checklist
 
-- [ ] Both projects build and deploy to dev through Workers Builds.
-- [ ] The dev Page origin reaches `/health` and completes a sign-in smoke path.
+- [ ] Pages and Worker build from `master` through Workers Builds.
+- [ ] The production Page origin reaches `/health` and completes a sign-in smoke path.
 - [ ] A deliberately failing test fails `ci:page` and `ci:worker`.
-- [ ] Dev migration applied only through `db:migrate:dev`.
-- [ ] Production resources exist but no production deployment has been made.
+- [ ] Production migrations were applied only through the guarded command.
 - [ ] Secrets are Worker secrets; the client bundle contains none.
-- [ ] Dev CORS allows localhost, the dev alias, and the Pages preview pattern; prod allows only the
-  production origin plus localhost.
+- [ ] CORS allows only the production origin plus localhost.
 - [ ] Rollback and migration steps are recorded and understood.
-
-## Scope note
-
-This change configures and documents the deployment gate. It does not create Cloudflare projects,
-D1 databases, R2 buckets, or Entra registrations, and it does not perform a live deployment. Those
-steps require account access and real resource IDs, and are recorded as manual verification for the
-release.

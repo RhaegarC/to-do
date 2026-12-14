@@ -34,8 +34,8 @@ tenant administrator must do it, or users will be prompted for consent if the te
 5. Leave **Allow public client flows** set to **No**.
 6. Select **Save**.
 
-Do not add unstable Pages preview URLs. Point previews at the dev Worker and allow only the
-production origin plus localhost in the Worker's `ALLOWED_ORIGINS`.
+Do not add unstable Pages preview URLs. Allow only the production origin plus localhost in the
+Worker's `ALLOWED_ORIGINS`.
 
 ## 3. Expose the API scope
 

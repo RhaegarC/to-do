@@ -65,8 +65,7 @@ npm run build:page        # Production build of the Pages app
 npm run build:worker      # Wrangler dry-run bundle of the Worker
 npm run ci:page           # Full test suite + Pages build
 npm run ci:worker         # Full test suite + Worker dry-run bundle
-npm run deploy:worker:dev # Deploy the Worker to the dev environment
-npm run deploy:worker:prod # Deploy the Worker to production
+npm run deploy:worker     # Deploy the production Worker
 npm test                  # unit + model + database + host tiers
 npm run test:unit
 npm run test:model
@@ -78,11 +77,10 @@ npm run test:worker       # worker unit + model + database + host
 npm run typecheck
 npm run db:generate       # Drizzle Kit -> migrations
 npm run db:migrate:local  # apply migrations to local D1
-npm run db:migrate:dev    # apply migrations to the remote dev D1
 npm run db:migrate:prod   # apply migrations to production; guarded and manual
 ```
 
-See [Deployment and environments](deployment.md) for Workers Builds, CORS, secrets, rollback, and
+See [Deployment](deployment.md) for Workers Builds, CORS, secrets, rollback, and
 the release checklist.
 
 D1 is embedded in `workerd`; there is no container to start. The database tier always runs against

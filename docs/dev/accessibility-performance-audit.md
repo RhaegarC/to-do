@@ -3,7 +3,7 @@
 **Date:** 2026-12-14
 
 **Environment:** local Windows development build; no signed-in browser session, Lighthouse/axe
-installation, screen reader, or deployed dev environment was available.
+installation, screen reader, or deployed production environment was available.
 
 This is the launch-evidence record. Items marked **Pending** are not claims of a pass.
 
@@ -37,12 +37,12 @@ This is the launch-evidence record. Items marked **Pending** are not claims of a
 | Initial CSS | **7.70 KB gzipped** | `vite build` |
 | LCP <2.5 s on simulated 4G | **Pending** | Lighthouse/WebPageTest unavailable |
 | CLS <0.1 | **Pending** | Lighthouse unavailable |
-| p95 list snapshot <300 ms | **Pending** | No deployed dev environment or load harness |
-| p95 task write <250 ms | **Pending** | No deployed dev environment or load harness |
+| p95 list snapshot <300 ms | **Pending** | No deployed production environment or load harness |
+| p95 task write <250 ms | **Pending** | No deployed production environment or load harness |
 
 ## Launch follow-up
 
-Before launch, run the pending checks in a signed-in browser against the dev deployment:
+Before launch, run the pending checks in a signed-in browser against the production deployment:
 
 1. Keyboard-only walkthrough of create, complete, reorder, share, import, export, and delete.
 2. axe/Lighthouse accessibility pass with no critical issues; record contrast and 200% zoom results.
