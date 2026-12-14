@@ -251,10 +251,11 @@ objects.
 - **Export:** one explicit action produces JSON plus an attachment manifest with short-lived
   download links. It covers every list the user can access, including shared-list content
   (decision 23); the UI names the shared lists and roles before the user confirms.
-- **Account deletion:** blocked while the user owns a shared list. They must transfer or delete each
-  owned shared list first. Then their profile, personal lists, memberships, My Day rows, import
-  history, and tombstones are hard-deleted. Content they created in other people's shared lists
-  stays, with attribution rendered as **Deleted user**.
+- **Account deletion:** blocked while the user owns a shared list. They must transfer each owned
+  shared list to another member first; deleting a shared list is not offered as an account-deletion
+  resolution. Then their profile, personal lists, memberships, My Day rows, import history, and
+  tombstones are hard-deleted. Content they created in other people's shared lists stays, with
+  attribution rendered as **Deleted user**.
 
 ---
 
@@ -517,8 +518,8 @@ required for v1.
   expire after 15 minutes and are bound to the requesting user.
 - **FR-EX-03 — No ZIP.** v1 does not assemble archives.
 - **FR-EX-04 — Account deletion preconditions.** Deletion is blocked while the user owns a shared
-  list. The user must transfer or delete each owned shared list first. Unshared lists are deleted
-  automatically.
+  list. The user must transfer each owned shared list to another member first. Unshared lists are
+  deleted automatically; shared lists are never deleted as part of account deletion.
 - **FR-EX-05 — Account deletion effects.** Hard-delete the profile, settings, owned unshared lists,
   memberships, My Day rows, invites created by the user or addressed to their email, import
   jobs/maps/tombstones, and personal attachment R2 objects. Export audit rows are anonymized (user

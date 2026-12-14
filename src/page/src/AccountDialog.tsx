@@ -4,14 +4,12 @@ import {
   ArrowRightLeft,
   Loader2,
   ShieldAlert,
-  Trash2,
   UserX,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { deleteAccount, fetchDeletionPreflight, type DeletionPreflight } from "./api/account";
 import { ApiError } from "./api/client";
-import { deleteList } from "./api/lists";
 import { transferOwnership } from "./api/members";
 import { reauthenticate } from "./auth/msal";
 
@@ -40,7 +38,6 @@ export default function AccountDialog({
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [targets, setTargets] = useState<Record<string, string>>({});
-  const [deleteListId, setDeleteListId] = useState<string | null>(null);
 
   async function refresh() {
     const next = await fetchDeletionPreflight(token);
@@ -94,21 +91,6 @@ export default function AccountDialog({
       await refresh();
     } catch (transferError) {
       setError(errorMessage(transferError));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removeSharedList(listId: string) {
-    setBusy(true);
-    setError(null);
-
-    try {
-      await deleteList(token, listId);
-      setDeleteListId(null);
-      await refresh();
-    } catch (deleteError) {
-      setError(errorMessage(deleteError));
     } finally {
       setBusy(false);
     }
@@ -173,8 +155,8 @@ export default function AccountDialog({
           <div className="mt-6">
             <p className="flex items-start gap-2 rounded-sm border border-[#e8b4ae] bg-[#fdf3f2] p-3 text-sm text-[#a65349] dark:border-[#6b302b] dark:bg-[#3a211f] dark:text-[#f3b1a9]">
               <ShieldAlert className="mt-0.5 size-4 flex-none" aria-hidden="true" />
-              You own shared lists. Transfer each one to another member or delete it before deleting
-              your account.
+              You own shared lists. Transfer each one to another member before deleting your
+              account. Shared lists cannot be deleted from this flow.
             </p>
 
             <div className="mt-4 space-y-3">
@@ -224,35 +206,6 @@ export default function AccountDialog({
                     <p className="mt-2 text-xs text-[#797775] dark:text-[#a19f9d]">
                       Add a member in the Members dialog before transferring.
                     </p>
-                  )}
-
-                  {deleteListId === list.id ? (
-                    <div className="mt-2 flex items-center gap-2">
-                      <span className="text-xs text-[#a65349]">Delete this list permanently?</span>
-                      <button
-                        className="rounded-sm bg-[#a65349] px-2 py-1 text-[10px] font-semibold text-white"
-                        onClick={() => {
-                          void removeSharedList(list.id);
-                        }}
-                        disabled={busy}
-                      >
-                        Delete
-                      </button>
-                      <button
-                        className="rounded-sm border border-[#d2d0ce] px-2 py-1 text-[10px] dark:border-[#484644]"
-                        onClick={() => setDeleteListId(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-[#a65349]"
-                      onClick={() => setDeleteListId(list.id)}
-                    >
-                      <Trash2 className="size-3" aria-hidden="true" />
-                      Delete list instead
-                    </button>
                   )}
                 </div>
               ))}
