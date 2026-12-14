@@ -6,6 +6,7 @@ export type EntraClaims = {
   name?: string;
   preferred_username?: string;
   email?: string;
+  iat?: number;
 };
 
 export type TokenVerifier = (token: string, env: Env) => Promise<EntraClaims>;

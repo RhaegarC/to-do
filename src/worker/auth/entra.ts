@@ -73,6 +73,7 @@ export async function verifyEntraToken(
     preferred_username:
       typeof payload.preferred_username === "string" ? payload.preferred_username : undefined,
     email: typeof payload.email === "string" ? payload.email : undefined,
+    iat: typeof payload.iat === "number" ? payload.iat : undefined,
   };
 }
 

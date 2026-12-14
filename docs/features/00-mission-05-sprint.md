@@ -45,8 +45,8 @@ incomplete. A green test suite does not substitute for the launch checklist.
 - [ ] Features 21–25 meet their acceptance criteria and are archived after merge.
 - [ ] Export covers every accessible list, names shared lists before confirmation, rate-limits,
   audits, and issues 15-minute user-bound attachment links.
-- [ ] Account deletion is blocked while owning a shared list; after transfer/delete it removes the
-  account's personal data and anonymizes shared-list attribution.
+- [ ] Account deletion is blocked while owning a shared list; after transferring every shared list
+  it removes the account's personal data and anonymizes shared-list attribution.
 - [ ] Published limits are enforced server-side; the kill switch disables imports/uploads while
   reads continue; spend alerts are configured.
 - [ ] Accessibility audit completed against WCAG 2.1 AA for core flows; performance budget met.

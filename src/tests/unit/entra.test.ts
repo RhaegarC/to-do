@@ -62,7 +62,7 @@ describe("Entra token validation", () => {
   it("returns canonical claims for a valid RS256 token", async () => {
     const claims = await verify(await makeToken());
 
-    expect(claims).toEqual({
+    expect(claims).toMatchObject({
       oid: "object-id",
       tid: tenantId,
       name: "Test User",

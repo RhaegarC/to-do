@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { accountRoutes } from "./account/routes";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { API_PREFIX } from "../shared/constants";
@@ -93,6 +94,7 @@ export function createApp(options: AppOptions = {}) {
   api.route("/lists", listInviteRoutes);
   api.route("/invites", inviteRoutes);
   api.route("/me", meInviteRoutes);
+  api.route("/me", accountRoutes);
   api.route("/me", exportRoutes);
   api.route("/tasks", taskRoutes);
   api.route("/tasks", taskAttachmentRoutes);
