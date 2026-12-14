@@ -104,6 +104,7 @@ import {
   requestBackgroundSync,
   saveOfflineAuth,
 } from "./offlineQueue";
+import AccountDialog from "./AccountDialog";
 import ConflictDialog, { type OfflineConflict } from "./ConflictDialog";
 import { POLL_INTERVAL_MS, isIdle, nextPollDelay } from "../../shared/polling";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
@@ -761,6 +762,7 @@ function Workspace({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [queuedChanges, setQueuedChanges] = useState(0);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -2349,7 +2351,10 @@ function Workspace({
         <div className="flex items-center gap-1">
           <button
             className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm p-2 text-left hover:bg-[#edebe9] dark:hover:bg-[#323130]"
-            onClick={() => setSidebarOpen(false)}
+            onClick={() => {
+              setSidebarOpen(false);
+              setAccountOpen(true);
+            }}
             title={account.name ?? me.user.displayName}
           >
             <span className="grid size-[34px] flex-none place-items-center rounded-full bg-[#7671a7] text-[11px] font-bold text-white">
@@ -3132,6 +3137,19 @@ function Workspace({
           busy={taskBusy}
           onClose={() => setTaskToDelete(null)}
           onConfirm={() => removeTask(taskToDelete)}
+        />
+      )}
+
+      {accountOpen && (
+        <AccountDialog
+          account={account}
+          token={token}
+          onClose={() => setAccountOpen(false)}
+          onDeleted={() => {
+            setAccountOpen(false);
+            onSignOut();
+          }}
+          onChanged={onImported}
         />
       )}
 
@@ -4090,6 +4108,17 @@ function TaskDetail({
             aria-label="Task notes"
           />
         </label>
+
+        {task.createdBy === null && (
+          <p className="mt-3 px-1 text-[10px] text-[#797775] dark:text-[#a19f9d]">
+            Created by Deleted user
+          </p>
+        )}
+        {task.completedAt !== null && task.completedBy === null && (
+          <p className="mt-1 px-1 text-[10px] text-[#797775] dark:text-[#a19f9d]">
+            Completed by Deleted user
+          </p>
+        )}
 
         <AttachmentPane
           taskId={task.id}
