@@ -23,6 +23,7 @@ import {
 } from "./api/imports";
 import { ApiError } from "./api/client";
 import { adminConsentUrl, getApiToken, getGraphToken } from "./auth/msal";
+import { useDialogFocus } from "./useDialogFocus";
 
 type Step = "checking" | "intro" | "options" | "progress" | "summary";
 
@@ -101,6 +102,7 @@ export default function ImportDialog({
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [retryable, setRetryable] = useState(true);
+  const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
   const cancelledRef = useRef(false);
   const runningRef = useRef(false);
   const cursorRef = useRef<string | null>(null);
@@ -335,7 +337,11 @@ export default function ImportDialog({
       aria-modal="true"
       aria-labelledby="import-title"
     >
-      <div className="max-h-[90dvh] w-full max-w-[600px] overflow-y-auto rounded-sm border border-[#e1dfdd] bg-white p-6 shadow-2xl dark:border-[#3b3a39] dark:bg-[#252423]">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="max-h-[90dvh] w-full max-w-[600px] overflow-y-auto rounded-sm border border-[#e1dfdd] bg-white p-6 shadow-2xl dark:border-[#3b3a39] dark:bg-[#252423]"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#2564cf] dark:text-[#69a7ff]">

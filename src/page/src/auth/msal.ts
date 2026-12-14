@@ -98,6 +98,21 @@ export async function getGraphToken(
   return result.accessToken;
 }
 
+export async function reauthenticate(account: AccountInfo): Promise<string> {
+  if (!msalInstance) {
+    throw new Error("Microsoft sign-in is not configured.");
+  }
+
+  await initialization;
+  const result = await msalInstance.acquireTokenPopup({
+    account,
+    scopes: [apiScope],
+    prompt: "login",
+  });
+
+  return result.accessToken;
+}
+
 export async function signOut(account: AccountInfo): Promise<void> {
   if (!msalInstance) {
     return;

@@ -1,6 +1,7 @@
 import { AlertTriangle, Loader2, RotateCcw, Trash2, X } from "lucide-react";
 import type { ApiStep, ApiTask } from "./api/tasks";
 import type { OfflineMutation } from "../../shared/offline";
+import { useDialogFocus } from "./useDialogFocus";
 
 export type OfflineConflict = {
   mutation: OfflineMutation;
@@ -101,6 +102,7 @@ export default function ConflictDialog({
   onDiscard,
   onClose,
 }: ConflictDialogProps) {
+  const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
   const entries = Object.entries(conflict.localDraft);
 
   return (
@@ -110,7 +112,11 @@ export default function ConflictDialog({
       aria-modal="true"
       aria-labelledby="conflict-title"
     >
-      <div className="max-h-[90dvh] w-full max-w-[720px] overflow-y-auto rounded-sm border border-[#e1dfdd] bg-white p-6 shadow-2xl dark:border-[#3b3a39] dark:bg-[#252423]">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="max-h-[90dvh] w-full max-w-[720px] overflow-y-auto rounded-sm border border-[#e1dfdd] bg-white p-6 shadow-2xl dark:border-[#3b3a39] dark:bg-[#252423]"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[#a65349]">

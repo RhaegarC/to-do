@@ -28,11 +28,17 @@ src/page/               React + Vite application (Pages project)
 src/worker/             Hono Worker API (Worker project)
 src/shared/             Zod schemas, API types, constants
 src/migrations/         Drizzle-generated SQL applied by Wrangler
-src/tests/unit/         Rules decided from input alone
-src/tests/model/        Drizzle schema and generated SQL
-src/tests/db/           Real local D1 through @cloudflare/vitest-plugin
-src/tests/host/         Worker booted with test bindings via SELF.fetch
+src/page/test/          Page-module tests
+src/shared/test/        Shared-module tests
+src/worker/test/unit/   Worker rules decided from input alone
+src/worker/test/model/  Drizzle schema and generated SQL
+src/worker/test/db/     Real local D1 through @cloudflare/vitest-plugin
+src/worker/test/host/   Worker booted with test bindings via SELF.fetch
 ```
+
+Tests live with the module they exercise. The GitHub PR workflow targets `develop` and runs only the
+modules changed in the PR (`page`, `shared`, or `worker`); changes to test/build infrastructure run
+all modules. A PR targeting `master` runs the full suite.
 
 ## Setup
 
@@ -66,6 +72,9 @@ npm run test:unit
 npm run test:model
 npm run test:db
 npm run test:host
+npm run test:page         # page-module tests
+npm run test:shared       # shared-module tests
+npm run test:worker       # worker unit + model + database + host
 npm run typecheck
 npm run db:generate       # Drizzle Kit -> migrations
 npm run db:migrate:local  # apply migrations to local D1

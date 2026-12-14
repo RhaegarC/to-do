@@ -202,6 +202,12 @@ export const inviteListParamsSchema = z.object({ id: listIdSchema });
 export const inviteParamsSchema = z.object({ id: listIdSchema, inviteId: taskIdSchema });
 export const inviteTokenParamsSchema = z.object({ token: z.string().min(16).max(256) });
 
+export const accountDeleteSchema = z
+  .object({
+    confirmation: z.literal("DELETE"),
+  })
+  .strict();
+
 export const importCreateSchema = z
   .object({ includeShared: z.boolean().default(false) })
   .strict();

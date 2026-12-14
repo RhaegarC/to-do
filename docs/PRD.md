@@ -251,10 +251,11 @@ objects.
 - **Export:** one explicit action produces JSON plus an attachment manifest with short-lived
   download links. It covers every list the user can access, including shared-list content
   (decision 23); the UI names the shared lists and roles before the user confirms.
-- **Account deletion:** blocked while the user owns a shared list. They must transfer or delete each
-  owned shared list first. Then their profile, personal lists, memberships, My Day rows, import
-  history, and tombstones are hard-deleted. Content they created in other people's shared lists
-  stays, with attribution rendered as **Deleted user**.
+- **Account deletion:** blocked while the user owns a shared list. They must transfer each owned
+  shared list to another member first; deleting a shared list is not offered as an account-deletion
+  resolution. Then their profile, personal lists, memberships, My Day rows, import history, and
+  tombstones are hard-deleted. Content they created in other people's shared lists stays, with
+  attribution rendered as **Deleted user**.
 
 ---
 
@@ -517,8 +518,8 @@ required for v1.
   expire after 15 minutes and are bound to the requesting user.
 - **FR-EX-03 — No ZIP.** v1 does not assemble archives.
 - **FR-EX-04 — Account deletion preconditions.** Deletion is blocked while the user owns a shared
-  list. The user must transfer or delete each owned shared list first. Unshared lists are deleted
-  automatically.
+  list. The user must transfer each owned shared list to another member first. Unshared lists are
+  deleted automatically; shared lists are never deleted as part of account deletion.
 - **FR-EX-05 — Account deletion effects.** Hard-delete the profile, settings, owned unshared lists,
   memberships, My Day rows, invites created by the user or addressed to their email, import
   jobs/maps/tombstones, and personal attachment R2 objects. Export audit rows are anonymized (user
@@ -856,6 +857,17 @@ integers 0/1. D1 always enforces foreign keys.
 - Index `(created_at)` for the purge.
 - Purged after 90 days by a scheduled job.
 
+#### `rate_limit_counters`
+
+| Column | Type | Constraints |
+|---|---|---|
+| `key` | TEXT | PK, includes the limit kind, user/IP, and window bucket |
+| `window_start` | INTEGER | NOT NULL |
+| `count` | INTEGER | NOT NULL, default 0 |
+
+- Index `(window_start)` for opportunistic cleanup of expired windows.
+- Holds no task content or tokens; rows older than one hour are removed during counter use.
+
 ### 9.2 Deletion and cascade rules
 
 - `users` deletion cascades to settings, owned lists (and therefore all list children), memberships,
@@ -1094,23 +1106,25 @@ import tick. The Worker never stores that token.
 │   ├── components.json
 │   ├── .env.example
 │   ├── page/          # Vite React app (Pages project)
+│   │   └── test/      # Page-module tests
 │   ├── worker/        # Hono Worker entry, routes, services, db
+│   │   └── test/      # unit, model, database, and host Worker tests
 │   ├── shared/        # Zod schemas, API types, constants (imported by both)
-│   ├── migrations/    # Drizzle-generated SQL applied by wrangler
-│   └── tests/         # unit, model, database, and host test tiers
+│   │   └── test/      # Shared-module tests
+│   └── migrations/    # Drizzle-generated SQL applied by wrangler
+├── .github/           # PR CI workflow
 ├── .gitignore
 ├── LICENSE
 └── README.md
 ```
 
-The repository root holds only `docs/`, `Figma/`, `src/`, `.gitignore`, `LICENSE`, and `README.md`.
-All source, tests, dependency manifests, and build/test tooling live under `/src`; run npm commands
-from there. `/src/shared`, `/src/migrations`, and `/src/tests` are the additions to the requested
-`/src/page` + `/src/worker` split. `/src/shared` holds the contract types and validators both sides
-must agree on; `/src/migrations` holds the Drizzle-generated SQL applied by Wrangler; `/src/tests`
-holds the four test tiers. If the split must be literal, the shared files can live under
-`/src/worker/shared` and be imported by the page build, at the cost of a slightly awkward dependency
-direction.
+The repository root holds only `docs/`, `Figma/`, `src/`, `.github/`, `.gitignore`, `LICENSE`, and
+`README.md`. All source, tests, dependency manifests, and build/test tooling live under `/src`; run
+npm commands from there. Each module owns its tests: `/src/page/test`, `/src/shared/test`, and
+`/src/worker/test/{unit,model,db,host}`. `/src/shared` holds the contract types and validators both
+sides must agree on; `/src/migrations` holds the Drizzle-generated SQL applied by Wrangler. The
+`.github/workflows/pr-tests.yml` PR check runs only the modules changed toward `develop`, and the
+full suite toward `master`.
 
 ### 11.3 Deployment
 
@@ -1237,7 +1251,7 @@ Published limits (the UI and docs state them):
 | Limit | Value |
 |---|---|
 | Attachment size | 25 MB per file |
-| Attachments per task | 50 |
+| Attachments per task | 5 |
 | Steps per task | 200 |
 | Title / notes / list name | 1,000 / 100,000 / 200 characters |
 | Import jobs | 1 running per user |
@@ -1570,6 +1584,9 @@ they can access, including other members' content, with the controls in FR-EX-02
 | Antivirus scanning | No | Accepted risk |
 
 ### Appendix D — Launch checklist
+
+Evidence is recorded in [launch-checklist.md](launch-checklist.md). No gate is checked until its live URL,
+dashboard setting, or drill record exists.
 
 - [ ] Terms of Service and Privacy Policy published.
 - [ ] Microsoft publisher verification completed.

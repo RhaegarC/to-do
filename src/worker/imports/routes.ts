@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { IMPORT_TICK_RATE_LIMIT_PER_MINUTE } from "../../shared/limits";
 import {
   importCreateSchema,
   importParamsSchema,
@@ -6,6 +7,8 @@ import {
 } from "../../shared/schemas";
 import { getCurrentUser } from "../auth/current-user";
 import { errorResponse, type AppEnv } from "../http/errors";
+import { killSwitchEnabled, killSwitchResponse } from "../http/kill-switch";
+import { consumeRateLimit } from "../http/rate-counter";
 import { parseJsonBody, parseParams } from "../http/validation";
 import type { GraphClient } from "./graph";
 import type { ImportProcessor } from "./processor";
@@ -24,6 +27,10 @@ export function createImportRoutes(
   const routes = new Hono<AppEnv>();
 
   routes.post("/", async (c) => {
+    if (killSwitchEnabled(c.env)) {
+      return killSwitchResponse(c);
+    }
+
     const user = await getCurrentUser(c);
 
     if (!user) {
@@ -78,6 +85,10 @@ export function createImportRoutes(
   });
 
   routes.post("/:id/tick", async (c) => {
+    if (killSwitchEnabled(c.env)) {
+      return killSwitchResponse(c);
+    }
+
     const user = await getCurrentUser(c);
 
     if (!user) {
@@ -100,6 +111,18 @@ export function createImportRoutes(
 
     if (!parsed.ok) {
       return parsed.response;
+    }
+
+    const limit = await consumeRateLimit(
+      c.env.DB,
+      `import-tick:${user.id}`,
+      IMPORT_TICK_RATE_LIMIT_PER_MINUTE,
+      60_000,
+    );
+
+    if (!limit.allowed) {
+      c.header("Retry-After", String(limit.retryAfterSeconds));
+      return errorResponse(c, 429, "rate_limited", "Too many import ticks; slow down");
     }
 
     const result = await tickImport(

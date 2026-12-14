@@ -7,11 +7,17 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml" },
-      miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+      miniflare: {
+        bindings: {
+          TEST_MIGRATIONS: migrations,
+          EXPORT_SIGNING_SECRET: "test-export-secret",
+          LOG_REQUESTS: "false",
+        },
+      },
     }),
   ],
   test: {
-    include: ["tests/host/**/*.test.ts"],
-    setupFiles: ["./tests/setup-d1.ts"],
+    include: ["worker/test/host/**/*.test.ts"],
+    setupFiles: ["./worker/test/setup-d1.ts"],
   },
 });

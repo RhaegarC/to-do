@@ -14,6 +14,7 @@ type AttachmentPaneProps = {
   token: string;
   canWrite: boolean;
   offline: boolean;
+  uploadsDisabled?: boolean;
 };
 
 function formatBytes(bytes: number): string {
@@ -37,6 +38,7 @@ export default function AttachmentPane({
   token,
   canWrite,
   offline,
+  uploadsDisabled = false,
 }: AttachmentPaneProps) {
   const [attachments, setAttachments] = useState<ApiAttachment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -142,13 +144,13 @@ export default function AttachmentPane({
               onChange={(event) => {
                 void handleFiles(event.target.files);
               }}
-              disabled={uploading}
+              disabled={uploading || uploadsDisabled}
               aria-label="Upload attachment"
             />
             <button
               className="flex min-h-8 items-center gap-1 rounded-sm bg-[#2564cf] px-2.5 text-[10px] font-semibold text-white disabled:opacity-60"
               onClick={() => inputRef.current?.click()}
-              disabled={uploading || attachments.length >= 5}
+              disabled={uploading || uploadsDisabled || attachments.length >= 5}
             >
               {uploading ? (
                 <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
@@ -160,6 +162,12 @@ export default function AttachmentPane({
           </>
         )}
       </div>
+
+      {uploadsDisabled && (
+        <p className="mt-2 text-[11px] text-[#7a5a12] dark:text-[#f2d9a6]">
+          Uploads are temporarily paused.
+        </p>
+      )}
 
       {error && <p className="mt-2 text-[11px] text-[#a65349]">{error}</p>}
 

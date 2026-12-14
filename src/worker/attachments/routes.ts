@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import { contentDispositionHeader } from "../../shared/attachments";
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TASK } from "../../shared/constants";
+import { UPLOAD_RATE_LIMIT_PER_MINUTE } from "../../shared/limits";
 import { taskParamsSchema } from "../../shared/schemas";
 import { getCurrentUser } from "../auth/current-user";
 import { errorResponse, type AppEnv } from "../http/errors";
-import { SlidingWindowLimiter } from "../http/rate-limit";
+import { killSwitchEnabled, killSwitchResponse } from "../http/kill-switch";
+import { consumeRateLimit } from "../http/rate-counter";
 import { parseParams } from "../http/validation";
 import {
   deleteAttachment,
@@ -15,8 +17,6 @@ import {
 
 export const taskAttachmentRoutes = new Hono<AppEnv>();
 export const attachmentRoutes = new Hono<AppEnv>();
-
-const uploadLimiter = new SlidingWindowLimiter();
 
 taskAttachmentRoutes.get("/:id/attachments", async (c) => {
   const user = await getCurrentUser(c);
@@ -41,6 +41,10 @@ taskAttachmentRoutes.get("/:id/attachments", async (c) => {
 });
 
 taskAttachmentRoutes.post("/:id/attachments", async (c) => {
+  if (killSwitchEnabled(c.env)) {
+    return killSwitchResponse(c);
+  }
+
   const user = await getCurrentUser(c);
 
   if (!user) {
@@ -53,7 +57,12 @@ taskAttachmentRoutes.post("/:id/attachments", async (c) => {
     return params.response;
   }
 
-  const limit = uploadLimiter.check(`upload:${user.id}`, 30, 60_000);
+  const limit = await consumeRateLimit(
+    c.env.DB,
+    `upload:${user.id}`,
+    UPLOAD_RATE_LIMIT_PER_MINUTE,
+    60_000,
+  );
 
   if (!limit.allowed) {
     c.header("Retry-After", String(limit.retryAfterSeconds));
