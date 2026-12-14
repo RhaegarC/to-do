@@ -1,6 +1,6 @@
 # Feature 25 — Observability, legal, and launch
 
-**Status:** Planned
+**Status:** Archived — code complete; external launch gates remain open.
 
 **Priority:** 25
 

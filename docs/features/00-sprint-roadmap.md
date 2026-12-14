@@ -1,7 +1,8 @@
 # ToDo v1 sprint roadmap
 
-**Status:** Sprints 1–4 archived; Sprint 5 is in progress (21–24 complete). Cloudflare dev
-deployment, live Graph verification, and manual offline/UI verification remain pending.
+**Status:** Sprints 1–5 archived. External launch gates remain open: Cloudflare deployment,
+live Graph/Resend verification, legal pages, publisher verification, restore drill, spend/uptime
+alerts, and manual browser/accessibility verification.
 
 **Product reference:** [`docs/PRD.md`](../PRD.md). The PRD is canonical for scope, decisions, data
 model, API, security, and testing. A feature that disagrees with it is either wrong or is proposing
@@ -28,7 +29,7 @@ archived.
 | 2 | [Personal core](archive/sprint-2/00-mission-02-sprint.md) | Lists, tasks, steps, search, smart views, installable PWA with offline reads | 06–10 | Sprint 1 |
 | 3 | [Collaboration and task depth](archive/sprint-3/00-mission-03-sprint.md) | Sharing, invites, shared-list polling, recurrence, private attachments | 11–15 | Sprint 2 |
 | 4 | [Migration and offline continuity](archive/sprint-4/00-mission-04-sprint.md) | Resumable Graph import with attachments/recurrence, offline write queue, conflict review | 16–20 | Sprint 3 |
-| 5 | [Launch hardening](00-mission-05-sprint.md) | Export, account deletion, abuse guardrails, accessibility/performance, observability/legal/launch | 21–25 | Sprint 4 |
+| 5 | [Launch hardening](archive/sprint-5/00-mission-05-sprint.md) | Export, account deletion, abuse guardrails, accessibility/performance, observability/legal/launch | 21–25 | Sprint 4 |
 
 Every sprint has five features. When a new feature appears, attach it to the themed sprint it belongs
 to (or to `backlog.md`); do not create a two-feature sprint.
