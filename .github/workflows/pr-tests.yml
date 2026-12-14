@@ -1,0 +1,88 @@
+name: PR tests
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - master
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Module tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Detect changed modules
+        if: github.base_ref == 'develop'
+        id: changes
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            page:
+              - 'src/page/**'
+            shared:
+              - 'src/shared/**'
+            worker:
+              - 'src/worker/**'
+            infra:
+              - 'src/package.json'
+              - 'src/package-lock.json'
+              - 'src/vitest.*.config.ts'
+              - 'src/tsconfig*.json'
+              - '.github/workflows/pr-tests.yml'
+
+      - name: Run all tests for master
+        if: github.base_ref == 'master'
+        run: npm test
+
+      - name: Run tests for changed develop modules
+        if: github.base_ref == 'develop'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ran=0
+          if [[ "${{ steps.changes.outputs.infra }}" == "true" ]]; then
+            echo "Test infrastructure changed; running all module tests."
+            npm test
+            exit 0
+          fi
+          if [[ "${{ steps.changes.outputs.shared }}" == "true" ]]; then
+            npm run test:shared
+            ran=1
+          fi
+          if [[ "${{ steps.changes.outputs.page }}" == "true" ]]; then
+            npm run test:page
+            ran=1
+          fi
+          if [[ "${{ steps.changes.outputs.worker }}" == "true" ]]; then
+            npm run test:worker
+            ran=1
+          fi
+          if [[ "$ran" -eq 0 ]]; then
+            echo "No page, shared, or worker files changed; no module tests to run."
+          fi
