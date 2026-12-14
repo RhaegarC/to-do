@@ -115,6 +115,11 @@ export async function deleteAccount(
   // Personal lists, settings, memberships, My Day, import artifacts, and
   // owned attachments cascade from the user row. Attribution in other people's
   // shared lists is nulled by the FK actions and rendered as "Deleted user".
+  inviteStatements.push(
+    db
+      .prepare("DELETE FROM rate_limit_counters WHERE key LIKE ?")
+      .bind(`%:${userId}:%`),
+  );
   inviteStatements.push(db.prepare("DELETE FROM users WHERE id = ?").bind(userId));
 
   await db.batch(inviteStatements);

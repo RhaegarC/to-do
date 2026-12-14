@@ -857,6 +857,17 @@ integers 0/1. D1 always enforces foreign keys.
 - Index `(created_at)` for the purge.
 - Purged after 90 days by a scheduled job.
 
+#### `rate_limit_counters`
+
+| Column | Type | Constraints |
+|---|---|---|
+| `key` | TEXT | PK, includes the limit kind, user/IP, and window bucket |
+| `window_start` | INTEGER | NOT NULL |
+| `count` | INTEGER | NOT NULL, default 0 |
+
+- Index `(window_start)` for opportunistic cleanup of expired windows.
+- Holds no task content or tokens; rows older than one hour are removed during counter use.
+
 ### 9.2 Deletion and cascade rules
 
 - `users` deletion cascades to settings, owned lists (and therefore all list children), memberships,
@@ -1238,7 +1249,7 @@ Published limits (the UI and docs state them):
 | Limit | Value |
 |---|---|
 | Attachment size | 25 MB per file |
-| Attachments per task | 50 |
+| Attachments per task | 5 |
 | Steps per task | 200 |
 | Title / notes / list name | 1,000 / 100,000 / 200 characters |
 | Import jobs | 1 running per user |

@@ -151,6 +151,11 @@ describe("account deletion against real local D1", () => {
     )
       .bind(deleter.id, new Date().toISOString())
       .run();
+    await env.DB.prepare(
+      "INSERT INTO rate_limit_counters (key, window_start, count) VALUES (?, ?, 1)",
+    )
+      .bind(`upload:${deleter.id}:123`, Date.now())
+      .run();
     const exportEventId = crypto.randomUUID();
     await env.DB.prepare(
       "INSERT INTO export_events (id, user_id, list_count, task_count, attachment_count, created_at) VALUES (?, ?, 1, 1, 1, ?)",
@@ -216,6 +221,9 @@ describe("account deletion against real local D1", () => {
     ).toBe(0);
     expect(
       await count("SELECT COUNT(*) AS total FROM graph_tombstones WHERE user_id = ?", deleter.id),
+    ).toBe(0);
+    expect(
+      await count("SELECT COUNT(*) AS total FROM rate_limit_counters WHERE key LIKE ?", `%:${deleter.id}:%`),
     ).toBe(0);
     expect(
       await count(

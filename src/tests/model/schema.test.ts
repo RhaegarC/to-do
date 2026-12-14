@@ -19,6 +19,7 @@ const expectedTables: Record<string, string> = {
   graphImportMap: "graph_import_map",
   graphTombstones: "graph_tombstones",
   exportEvents: "export_events",
+  rateLimitCounters: "rate_limit_counters",
 };
 
 function table(key: string): SQLiteTable {

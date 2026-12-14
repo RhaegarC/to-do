@@ -336,6 +336,16 @@ export const graphTombstones = sqliteTable(
   ],
 );
 
+export const rateLimitCounters = sqliteTable(
+  "rate_limit_counters",
+  {
+    key: text("key").primaryKey(),
+    window_start: integer("window_start").notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (table) => [index("rate_limit_counters_window_idx").on(table.window_start)],
+);
+
 export const exportEvents = sqliteTable(
   "export_events",
   {

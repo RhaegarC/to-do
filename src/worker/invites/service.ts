@@ -2,6 +2,7 @@ import type { EntraClaims } from "../auth/types";
 import { getEmailProvider } from "../email/provider";
 import { getListForUser } from "../lists/service";
 import type { Env } from "../types";
+import { INVITE_RATE_LIMIT_PER_HOUR } from "../../shared/limits";
 import {
   emailMatches,
   generateInviteToken,
@@ -74,7 +75,7 @@ type InvitePreviewRow = InviteRow & {
   inviter_name: string | null;
 };
 
-const HOURLY_LIMIT = 20;
+const HOURLY_LIMIT = INVITE_RATE_LIMIT_PER_HOUR;
 
 function toRecord(row: InviteRow): InviteRecord {
   return {

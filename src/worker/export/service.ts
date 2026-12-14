@@ -382,6 +382,8 @@ export async function collectExport(
   };
 }
 
+const EXPORT_WINDOW_MS = 60 * 60_000;
+
 export async function exportRetryAfter(
   db: D1Database,
   userId: string,
@@ -400,11 +402,11 @@ export async function exportRetryAfter(
 
   const elapsed = now - new Date(last.created_at).getTime();
 
-  if (elapsed >= 60 * 60_000) {
+  if (elapsed >= EXPORT_WINDOW_MS) {
     return null;
   }
 
-  return Math.max(1, Math.ceil((60 * 60_000 - elapsed) / 1000));
+  return Math.max(1, Math.ceil((EXPORT_WINDOW_MS - elapsed) / 1000));
 }
 
 export async function recordExport(
