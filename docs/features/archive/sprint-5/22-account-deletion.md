@@ -1,6 +1,6 @@
 # Feature 22 — Account deletion
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 22
 
@@ -8,7 +8,8 @@
 
 **PRD:** FR-EX-04–FR-EX-07, decision 27, §9.2, §12.5
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The
+**Design:** [`/Figma`](../../../../Figma); see the
+[design parity contract](../../00-design-parity.md). The
 precondition list, transfer resolution, typed confirmation, and re-auth screens are UI-bearing.
 
 ## Summary

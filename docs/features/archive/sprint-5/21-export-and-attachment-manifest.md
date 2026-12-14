@@ -1,6 +1,6 @@
 # Feature 21 — Export and attachment manifest
 
-**Status:** Planned
+**Status:** Archived (complete)
 
 **Priority:** 21
 
@@ -8,7 +8,8 @@
 
 **PRD:** FR-EX-01–FR-EX-03, decision 23, §12.5
 
-**Design:** [`/Figma`](../../Figma); see the [design parity contract](00-design-parity.md). The export
+**Design:** [`/Figma`](../../../../Figma); see the
+[design parity contract](../../00-design-parity.md). The export
 confirmation, shared-list warning, progress, and download states are UI-bearing.
 
 ## Summary
