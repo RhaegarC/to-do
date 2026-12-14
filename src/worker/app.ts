@@ -13,6 +13,7 @@ import { jsonBodyLimitMiddleware } from "./http/body-limit";
 import { isOriginAllowed } from "./http/cors";
 import { errorResponse, statusToCode, type AppEnv } from "./http/errors";
 import { killSwitchEnabled } from "./http/kill-switch";
+import { requestLoggingMiddleware } from "./http/logging";
 import { SlidingWindowLimiter } from "./http/rate-limit";
 import { exportRoutes } from "./export/routes";
 import { inviteRoutes, listInviteRoutes, meInviteRoutes, previewInviteHandler } from "./invites/routes";
@@ -54,6 +55,7 @@ export function createApp(options: AppOptions = {}) {
   const app = new Hono<AppEnv>();
 
   app.use("*", requestIdMiddleware);
+  app.use("*", requestLoggingMiddleware);
   app.use("*", jsonBodyLimitMiddleware);
   app.use(
     "*",

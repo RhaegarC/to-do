@@ -1585,6 +1585,9 @@ they can access, including other members' content, with the controls in FR-EX-02
 
 ### Appendix D — Launch checklist
 
+Evidence is recorded in [launch-checklist.md](launch-checklist.md). No gate is checked until its live URL,
+dashboard setting, or drill record exists.
+
 - [ ] Terms of Service and Privacy Policy published.
 - [ ] Microsoft publisher verification completed.
 - [ ] Entra app registrations reviewed; redirect URIs contain no localhost in production.

@@ -11,6 +11,7 @@ export default defineConfig({
         bindings: {
           TEST_MIGRATIONS: migrations,
           EXPORT_SIGNING_SECRET: "test-export-secret",
+          LOG_REQUESTS: "false",
         },
       },
     }),
