@@ -1,6 +1,6 @@
 # Mission: Sprint 5 — Launch hardening
 
-**Status:** Planned
+**Status:** In progress — features 21–22 complete; features 23–25 planned.
 
 **Sprint:** 5
 
@@ -20,8 +20,8 @@ launch checklist are complete. This sprint adds no new product surface beyond th
 
 | Subtask | Scope | Depends on | Status |
 |---|---|---|---|
-| [21 — Export and attachment manifest](21-export-and-attachment-manifest.md) | JSON export of everything accessible, expiring attachment links, rate limit, audit event. | 06, 07, 11, 12, 15 | Planned |
-| [22 — Account deletion](22-account-deletion.md) | Owned-list resolution, re-auth, hard delete, shared-content anonymization, backup disclosure. | 11, 12, 15 | Planned |
+| [21 — Export and attachment manifest](archive/sprint-5/21-export-and-attachment-manifest.md) | JSON export of everything accessible, expiring attachment links, rate limit, audit event. | 06, 07, 11, 12, 15 | Archived |
+| [22 — Account deletion](archive/sprint-5/22-account-deletion.md) | Owned-list resolution, re-auth, hard delete, shared-content anonymization, backup disclosure. | 11, 12, 15 | Archived |
 | [23 — Abuse guardrails and kill switch](23-abuse-guardrails-and-kill-switch.md) | Published limits, rate limits, import concurrency, upload caps, spend alerts, kill switch. | 03, 05, 15, 16 | Planned |
 | [24 — Accessibility and performance](24-accessibility-and-performance.md) | WCAG 2.1 AA audit of core flows, keyboard/focus/contrast/reduced-motion, performance budget, empty/error states. | 06–23 | Planned |
 | [25 — Observability, legal, and launch](25-observability-legal-and-launch.md) | Structured logs/redaction, alerts, uptime, legal pages, publisher verification, restore drill, launch checklist. | 21–24 | Planned |

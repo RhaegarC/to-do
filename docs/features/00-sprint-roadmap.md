@@ -1,7 +1,7 @@
 # ToDo v1 sprint roadmap
 
-**Status:** Sprints 1–4 archived; Sprint 5 is next. Cloudflare dev deployment, live Graph
-verification, and manual offline/UI verification remain pending.
+**Status:** Sprints 1–4 archived; Sprint 5 is in progress (21–22 complete). Cloudflare dev
+deployment, live Graph verification, and manual offline/UI verification remain pending.
 
 **Product reference:** [`docs/PRD.md`](../PRD.md). The PRD is canonical for scope, decisions, data
 model, API, security, and testing. A feature that disagrees with it is either wrong or is proposing
