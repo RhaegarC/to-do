@@ -109,6 +109,7 @@ import {
 import AccountDialog from "./AccountDialog";
 import ConflictDialog, { type OfflineConflict } from "./ConflictDialog";
 import ExportDialog from "./ExportDialog";
+import { useDialogFocus } from "./useDialogFocus";
 import { POLL_INTERVAL_MS, isIdle, nextPollDelay } from "../../shared/polling";
 import { cacheKeys, clearPersistedCache, purgeListCache, readLastSynced, writeLastSynced } from "./query";
 
@@ -2358,6 +2359,8 @@ function Workspace({
             className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm p-2 text-left hover:bg-[#edebe9] dark:hover:bg-[#323130]"
             onClick={() => {
               setSidebarOpen(false);
+              setImportOpen(false);
+              setExportOpen(false);
               setAccountOpen(true);
             }}
             title={account.name ?? me.user.displayName}
@@ -2539,7 +2542,11 @@ function Workspace({
 
         <button
           className="mt-3 flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#3b3a39] dark:text-[#69a7ff]"
-          onClick={() => setImportOpen(true)}
+          onClick={() => {
+            setAccountOpen(false);
+            setExportOpen(false);
+            setImportOpen(true);
+          }}
           disabled={offline || Boolean(me.killSwitch)}
           title={
             me.killSwitch
@@ -2555,7 +2562,11 @@ function Workspace({
 
         <button
           className="flex w-full items-center gap-2.5 border-t border-[#e1dfdd] px-2.5 py-3 text-[13px] font-bold text-[#2564cf] hover:text-[#1d4f9f] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#3b3a39] dark:text-[#69a7ff]"
-          onClick={() => setExportOpen(true)}
+          onClick={() => {
+            setAccountOpen(false);
+            setImportOpen(false);
+            setExportOpen(true);
+          }}
           disabled={offline}
           title={offline ? "Connect to the internet to export" : undefined}
         >
@@ -2979,7 +2990,12 @@ function Workspace({
 
           {!searchOpen && selected && !tasksLoading && (
             <div className="w-full">
-              {openTasks.map((task) => (
+              {canWrite && openTasks.length > 1 && (
+                <p className="sr-only">
+                  Focus a task and press Alt+Up or Alt+Down to reorder it.
+                </p>
+              )}
+              {openTasks.map((task, index) => (
                 <TaskRow
                   key={task.id}
                   task={task}
@@ -2994,6 +3010,26 @@ function Workspace({
                   onToggleImportant={() => {
                     void toggleTaskImportant(task);
                   }}
+                  onMoveUp={
+                    index > 0
+                      ? () => {
+                          const target = openTasks[index - 1];
+                          if (target) {
+                            void reorderTasks(task, target);
+                          }
+                        }
+                      : undefined
+                  }
+                  onMoveDown={
+                    index < openTasks.length - 1
+                      ? () => {
+                          const target = openTasks[index + 1];
+                          if (target) {
+                            void reorderTasks(task, target);
+                          }
+                        }
+                      : undefined
+                  }
                   onDragStart={() => setTaskDraggingId(task.id)}
                   onDragOver={() => setTaskDragOverId(task.id)}
                   onDrop={(sourceId) => {
@@ -3328,6 +3364,8 @@ type TaskRowProps = {
   onDragOver: () => void;
   onDrop: (sourceId: string) => void;
   onDragEnd: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 };
 
 function TaskRow({
@@ -3344,6 +3382,8 @@ function TaskRow({
   onDragOver,
   onDrop,
   onDragEnd,
+  onMoveUp,
+  onMoveDown,
 }: TaskRowProps) {
   const completed = Boolean(task.completedAt);
   const completedSteps = task.steps.filter((step) => step.isCompleted).length;
@@ -3352,7 +3392,32 @@ function TaskRow({
 
   return (
     <article
-      className={`group relative mt-0.5 flex min-h-[50px] cursor-pointer items-center gap-3 rounded-sm border border-transparent bg-white px-2.5 py-1.5 shadow-sm transition dark:bg-[#292929] ${
+      tabIndex={0}
+      aria-label={`${task.title}${completed ? " (completed)" : ""}`}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) {
+          return;
+        }
+
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect();
+          return;
+        }
+
+        if (!canWrite || !sortable || !event.altKey) {
+          return;
+        }
+
+        if (event.key === "ArrowUp" && onMoveUp) {
+          event.preventDefault();
+          onMoveUp();
+        } else if (event.key === "ArrowDown" && onMoveDown) {
+          event.preventDefault();
+          onMoveDown();
+        }
+      }}
+      className={`group relative mt-0.5 flex min-h-[50px] cursor-pointer items-center gap-3 rounded-sm border border-transparent bg-white px-2.5 py-1.5 shadow-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#2564cf] dark:bg-[#292929] ${
         selected
           ? "bg-[#eff6fc] shadow-[inset_3px_0_#2564cf,0_1px_3px_rgb(0_0_0/14%)] dark:bg-[#253b5c]"
           : "hover:bg-[#f8f8f8] dark:hover:bg-[#323130]"
@@ -3841,7 +3906,7 @@ function TaskDetail({
           </div>
 
           <div className="mt-3 space-y-0.5">
-            {task.steps.map((step) => (
+            {task.steps.map((step, index) => (
               <StepRow
                 key={`${step.id}-${step.version}`}
                 step={step}
@@ -3857,6 +3922,26 @@ function TaskDetail({
                     void onReorderStep(source, step);
                   }
                 }}
+                onMoveUp={
+                  index > 0
+                    ? () => {
+                        const target = task.steps[index - 1];
+                        if (target) {
+                          void onReorderStep(step, target);
+                        }
+                      }
+                    : undefined
+                }
+                onMoveDown={
+                  index < task.steps.length - 1
+                    ? () => {
+                        const target = task.steps[index + 1];
+                        if (target) {
+                          void onReorderStep(step, target);
+                        }
+                      }
+                    : undefined
+                }
               />
             ))}
           </div>
@@ -4266,6 +4351,8 @@ function StepRow({
   onRename,
   onDelete,
   onReorder,
+  onMoveUp,
+  onMoveDown,
 }: {
   step: ApiStep;
   canWrite: boolean;
@@ -4273,6 +4360,8 @@ function StepRow({
   onRename: (title: string) => Promise<ApiStep>;
   onDelete: () => Promise<void>;
   onReorder: (sourceId: string) => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 }) {
   const [title, setTitle] = useState(step.title);
   const [busy, setBusy] = useState(false);
@@ -4305,7 +4394,22 @@ function StepRow({
 
   return (
     <div
-      className="group/step flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-[#f7f7f7] dark:hover:bg-[#323130]"
+      tabIndex={0}
+      aria-label={`Step: ${step.title}`}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || !canWrite || !event.altKey) {
+          return;
+        }
+
+        if (event.key === "ArrowUp" && onMoveUp) {
+          event.preventDefault();
+          onMoveUp();
+        } else if (event.key === "ArrowDown" && onMoveDown) {
+          event.preventDefault();
+          onMoveDown();
+        }
+      }}
+      className="group/step flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-[#f7f7f7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#2564cf] dark:hover:bg-[#323130]"
       draggable={canWrite}
       onDragStart={(event) => {
         if (!canWrite) {
@@ -4382,10 +4486,13 @@ function DeleteTaskDialog({
   onClose: () => void;
 }) {
   const series = Boolean(task.seriesId || task.recurrenceRule);
+  const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4">
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="w-full max-w-sm rounded-sm bg-white p-5 text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
         role="alertdialog"
         aria-modal="true"
@@ -4631,6 +4738,7 @@ function ListNameDialog({
   const [value, setValue] = useState(initialValue);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -4656,6 +4764,8 @@ function ListNameDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="w-full max-w-sm rounded-sm bg-white p-5 text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
         role="dialog"
         aria-modal="true"
@@ -4725,9 +4835,13 @@ function DeleteListDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="w-full max-w-sm rounded-sm bg-white p-5 text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
         role="alertdialog"
         aria-modal="true"

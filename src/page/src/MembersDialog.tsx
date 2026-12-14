@@ -17,6 +17,7 @@ import {
   revokeInvite,
   type ApiInvite,
 } from "./api/invites";
+import { useDialogFocus } from "./useDialogFocus";
 
 type MembersDialogProps = {
   list: ApiList;
@@ -60,6 +61,7 @@ export default function MembersDialog({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
   const [pending, setPending] = useState<PendingMemberAction>(null);
   const [invites, setInvites] = useState<ApiInvite[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -238,6 +240,8 @@ export default function MembersDialog({
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4">
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="flex max-h-[85dvh] w-full max-w-lg flex-col rounded-sm bg-white text-[#323130] shadow-xl dark:bg-[#292929] dark:text-[#f3f2f1]"
         role="dialog"
         aria-modal="true"
